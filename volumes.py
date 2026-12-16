@@ -6,10 +6,10 @@ from lxml import etree
 from docx import Document
 from docx.oxml import OxmlElement
 from PIL import Image
-from fastapi import UploadFile, Form, Depends, Response
+from fastapi import UploadFile, File, Form, Depends, Response
 from pydantic import BaseModel, Field
 from typing import Literal
-from store import db, run, first, file, js, uid, Path
+from store import db, run, first, file, js, uid, Path, take_chunks
 from engine import Problem, REMOTE, AR, copied, ocr, validate
 import style_memory
 
@@ -280,7 +280,14 @@ def install(api, user, own, rate, Query, enqueue, check, save, Pair):
         return rows
 
     @api.post("/volumes", status_code=202)
-    def create(file_in: UploadFile, options: str = Form(...), u=U):
+    def create(
+        file_in: UploadFile | None = File(None),
+        options: str = Form(...),
+        upload_id: str = Form(""),
+        upload_chunks: int = Form(0),
+        filename: str = Form(""),
+        u=U,
+    ):
         rate("volume" + u, 6)
         try:
             q = Query(text="book", **json.loads(options))
@@ -289,9 +296,14 @@ def install(api, user, own, rate, Query, enqueue, check, save, Pair):
         if REMOTE and not q.consent:
             raise Problem("يلزم السماح بإرسال نص الكتاب إلى المزوّد الخارجي")
         q.book_ids = style_memory.bind(u, q.book_ids)
-        name = Path(file_in.filename or "")
+        if upload_id:
+            data = take_chunks(u, upload_id, upload_chunks)
+            name = Path(filename or "")
+        else:
+            check(file_in is not None, "اختر كتابًا مدعومًا حتى 100 ميغابايت", 400)
+            data = file_in.file.read(100 * 1024**2 + 1)
+            name = Path(file_in.filename or "")
         ext = name.suffix[1:].lower()
-        data = file_in.file.read(100 * 1024**2 + 1)
         check(
             0 < len(data) <= 100 * 1024**2 and ext in ("epub", "pdf", "docx", "txt"),
             "اختر كتابًا مدعومًا حتى 100 ميغابايت",

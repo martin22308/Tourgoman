@@ -6,6 +6,7 @@ from fastapi import (
     FastAPI,
     Request,
     UploadFile,
+    File,
     Form,
     Depends,
     HTTPException,
@@ -81,6 +82,15 @@ async def guard(req: Request, call_next):
 @app.exception_handler(Problem)
 async def problem(req, exc):
     return JSONResponse({"detail": str(exc)}, 400)
+
+
+@app.exception_handler(Exception)
+async def unhandled(req, exc):
+    logging.exception("Unhandled error on %s", req.url.path)
+    return JSONResponse(
+        {"detail": f"خطأ داخلي ({type(exc).__name__}): {str(exc)[:180]}"},
+        500,
+    )
 
 
 def digest(t):
@@ -598,7 +608,7 @@ def upload_chunk(
 
 @api.post("/books/upload", status_code=202)
 def upload(
-    file_in: UploadFile | None = None,
+    file_in: UploadFile | None = File(None),
     author: str = Form(""),
     genre: str = Form(""),
     title: str = Form(""),

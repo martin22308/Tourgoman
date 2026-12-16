@@ -14,7 +14,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
-from fastapi import Depends, Form, UploadFile
+from fastapi import Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from PIL import Image
 
@@ -48,7 +48,7 @@ def _needs_ocr(text: str, page) -> bool:
     cleaned = text.strip()
     if len(cleaned) < 25:
         return bool(page.get_images()) or len(cleaned) < 5
-    if cleaned.count("") > 4:
+    if cleaned.count("\ufffd") > 4:
         return True
     readable = len(_AR_RX.findall(cleaned)) + len(_LATIN_RX.findall(cleaned))
     if readable < 12 and page.get_images():
@@ -83,32 +83,40 @@ def _vision_ocr_page(jpeg_bytes: bytes) -> str:
         "- حافظ على النص العريض بـ **نص**.\n"
         "- أعد نص الصفحة فقط مباشرة دون أي مقدمات."
     )
-    res = httpx.post(
-        base + "/chat/completions",
-        headers={"Authorization": "Bearer " + REMOTE.strip()},
-        json={
-            "model": model,
-            "temperature": 0.05,
-            "max_tokens": 4096,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
-                        },
-                    ],
-                }
-            ],
-        },
-        timeout=55,
-    )
+    try:
+        res = httpx.post(
+            base + "/chat/completions",
+            headers={"Authorization": "Bearer " + REMOTE.strip()},
+            json={
+                "model": model,
+                "temperature": 0.05,
+                "max_tokens": 4096,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                            },
+                        ],
+                    }
+                ],
+            },
+            timeout=50,
+        )
+    except httpx.HTTPError as e:
+        raise Problem(f"تعذر الاتصال بنموذج الرؤية ({model}): {type(e).__name__}")
     if res.status_code != 200:
+        err_msg = ""
+        try:
+            err_msg = res.json().get("error", {}).get("message", "")[:120]
+        except Exception:
+            pass
         raise Problem(
-            f"تعذر قراءة الصفحة عبر نموذج الرؤية ({model} — كود {res.status_code}). "
-            "تحقق من OCR_MODEL أو LLM_KEY."
+            f"تعذر قراءة الصفحة عبر نموذج الرؤية ({model} — كود {res.status_code})"
+            + (f": {err_msg}" if err_msg else "")
         )
     content = (res.json()["choices"][0]["message"].get("content") or "").strip()
     content = re.sub(r"^```(?:markdown|md|text)?\s*|\s*```$", "", content, flags=re.S).strip()
@@ -350,7 +358,7 @@ def install(api, user, rate, check):
 
     @api.post("/pdf2word/init")
     def p2w_init(
-        file_in: UploadFile | None = None,
+        file_in: UploadFile | None = File(None),
         upload_id: str = Form(""),
         upload_chunks: int = Form(0),
         filename: str = Form(""),

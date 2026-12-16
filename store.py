@@ -122,3 +122,28 @@ def file(key, op="get", data=None):
             p.unlink(missing_ok=True)
         else:
             return p.read_bytes()
+
+
+def put_chunk(owner: str, upload_id: str, index: int, data: bytes):
+    if not upload_id.isalnum() or len(upload_id) > 64:
+        raise ValueError("invalid upload_id")
+    file(f"chunk_{owner}_{upload_id}_{index}", "put", data)
+
+
+def take_chunks(owner: str, upload_id: str, total: int) -> bytes:
+    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 40):
+        raise ValueError("invalid chunked upload")
+    keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(total)]
+    if PG and not os.getenv("S3_HOST"):
+        parts = []
+        with db() as sql:
+            for k in keys:
+                r = sql("select data from files where id=?", k).fetchone()
+                parts.append(bytes(r["data"]) if r else b"")
+                sql("delete from files where id=?", k)
+        return b"".join(parts)
+    parts = []
+    for k in keys:
+        parts.append(file(k))
+        file(k, "delete")
+    return b"".join(parts)

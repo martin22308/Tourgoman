@@ -285,12 +285,14 @@ def generate(
 
     prompt = build_prompt(refs)
     if REMOTE:
-        system += " أعد JSON بالمفاتيح translation (نص), notes و used_terms (قائمتان)."
+        system += ' أعد JSON صالحًا بالمفاتيح {"translation": "نص الترجمة", "notes": [], "used_terms": []}.'
+        base = os.getenv("LLM_BASE", "https://api.openai.com/v1").strip().rstrip("/")
+        model_name = os.environ["LLM_MODEL"].strip()
         res = httpx.post(
-            os.getenv("LLM_BASE", "https://api.openai.com/v1") + "/chat/completions",
-            headers={"Authorization": "Bearer " + REMOTE},
+            base + "/chat/completions",
+            headers={"Authorization": "Bearer " + REMOTE.strip()},
             json={
-                "model": os.environ["LLM_MODEL"],
+                "model": model_name,
                 "temperature": 0.15,
                 "response_format": {"type": "json_object"},
                 "messages": [
@@ -302,8 +304,32 @@ def generate(
         )
         if res.status_code != 200:
             raise Problem("رفض مزوّد الترجمة الطلب. تحقق من إعدادات الخادم والرصيد.")
-        obj = ModelResult.model_validate_json(
-            res.json()["choices"][0]["message"]["content"]
+        raw_content = (res.json()["choices"][0]["message"].get("content") or "").strip()
+        if raw_content.startswith("```"):
+            raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.S).strip()
+        try:
+            parsed = json.loads(raw_content)
+        except Exception:
+            m = re.search(r"\{.*\}", raw_content, flags=re.S)
+            parsed = json.loads(m.group(0)) if m else {"translation": raw_content}
+        if not isinstance(parsed, dict):
+            parsed = {"translation": str(parsed)}
+        raw_notes = parsed.get("notes") or []
+        if isinstance(raw_notes, str):
+            raw_notes = [raw_notes] if raw_notes.strip() else []
+        elif isinstance(raw_notes, list):
+            raw_notes = [n if isinstance(n, str) else json.dumps(n, ensure_ascii=False) for n in raw_notes if n]
+        else:
+            raw_notes = []
+        raw_terms = parsed.get("used_terms") or []
+        if isinstance(raw_terms, str):
+            raw_terms = [raw_terms] if raw_terms.strip() else []
+        elif not isinstance(raw_terms, list):
+            raw_terms = []
+        obj = ModelResult(
+            translation=str(parsed.get("translation") or "").strip(),
+            notes=raw_notes,
+            used_terms=raw_terms,
         )
         out = obj.translation
     elif LOCAL:

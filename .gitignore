@@ -1,0 +1,12 @@
+node_modules
+dist
+*.zip
+*.png
+models
+data
+.env
+.venv
+*.gguf
+__pycache__
+.pytest_cache
+.ruff_cache

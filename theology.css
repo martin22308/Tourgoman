@@ -1,0 +1,127 @@
+.control.theologyToggle {
+  gap: 10px;
+  text-align: start;
+  justify-content: flex-start;
+}
+.theologyToggle span {
+  flex: 1;
+}
+.theologyToggle i {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 12px;
+  background: #48676c;
+  box-shadow: none;
+  flex: none;
+}
+.theologyToggle i:before {
+  position: absolute;
+  content: "";
+  width: 13px;
+  height: 13px;
+  left: 2px;
+  top: 2px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.16s;
+}
+.theologyToggle[aria-checked="true"] i {
+  background: var(--primary);
+}
+.theologyToggle[aria-checked="true"] i:before {
+  transform: translateX(13px);
+}
+.theologyToggle[aria-checked="true"] {
+  border-color: var(--primary);
+  background: var(--soft);
+  color: var(--primary);
+}
+.faithReview {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.faithReview > .row {
+  color: var(--primary);
+}
+.faithRow {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 6px;
+}
+.faithReview > small {
+  margin-top: 10px;
+}
+.faithRefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.faithRefs > div {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--primary);
+}
+.saveFaith {
+  margin-top: 10px;
+  flex-wrap: nowrap;
+}
+.saveFaith .control {
+  flex-shrink: 0;
+}
+.faithRow > .row {
+  flex-wrap: wrap;
+}
+.faithRow input {
+  flex: 1;
+  min-width: 80px;
+}
+.brief span {
+  white-space: nowrap;
+}
+.editor footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 1060px) {
+  .editor footer {
+    gap: 7px;
+    padding-inline: 12px;
+  }
+  .editor footer .control {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .editor footer .translate {
+    min-width: 110px;
+  }
+}
+@media (max-width: 720px) {
+  .editor .theologyToggle.brief {
+    order: 1;
+    flex: 1;
+  }
+  .editor footer .translate {
+    order: 2;
+    width: 42%;
+    min-width: 80px;
+  }
+  .editor footer .spacer {
+    display: none;
+  }
+  .editor footer .control:not(.brief, .tune) {
+    width: 37%;
+  }
+  .faithRow small {
+    line-height: 1.8;
+  }
+  .editor footer .control {
+    font-size: 11px;
+  }
+  .editor footer .theologyToggle {
+    min-height: 42px;
+  }
+}

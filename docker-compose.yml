@@ -1,0 +1,58 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql://tarjuman:${DB_PASSWORD:?Set DB_PASSWORD}@db:5432/tarjuman
+    REDIS_URL: redis://queue:6379/0
+    S3_HOST: storage:9000
+    S3_USER: tarjuman
+    S3_PASSWORD: ${STORAGE_PASSWORD:?Set STORAGE_PASSWORD}
+    HTTPS: ${HTTPS:-0}
+    LLM_KEY: ${LLM_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+    LLM_BASE: ${LLM_BASE:-https://api.openai.com/v1}
+    MIN_SCORE: ${MIN_SCORE:-0.68}
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: tarjuman
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: tarjuman
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tarjuman"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+  queue:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: ["queue:/data"]
+  storage:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: tarjuman
+      MINIO_ROOT_PASSWORD: ${STORAGE_PASSWORD}
+    volumes: ["storage:/data"]
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      storage: {condition: service_started}
+      queue: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  worker:
+    <<: *app
+    command: celery -A api:celery worker --loglevel=WARNING --concurrency=1
+    depends_on:
+      api: {condition: service_healthy}
+volumes:
+  db:
+  storage:
+  queue:

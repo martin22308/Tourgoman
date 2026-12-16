@@ -1,0 +1,263 @@
+.paste.whole {
+  left: 150px;
+  color: var(--sub);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.volumes .panel h3 {
+  margin: 0 0 5px;
+}
+.vupload,
+.vgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.vupload {
+  gap: 34px;
+}
+.vdrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+  padding: 24px 12px;
+  border-radius: 16px;
+  background: var(--teal-soft);
+  border: 1.5px dashed var(--teal);
+  color: var(--ink);
+  min-width: 0;
+}
+.vdrop.drag {
+  border: 2px solid var(--primary);
+}
+.vdrop img {
+  width: 175px;
+  border-radius: 16px;
+  pointer-events: none;
+}
+.vdrop h3 {
+  max-width: 100%;
+}
+.vdrop small {
+  color: var(--sub);
+}
+.voptions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.voptions label {
+  font-weight: 550;
+  font-size: 13px;
+}
+.voptions label select,
+.voptions textarea,
+.stylerow textarea {
+  margin-top: 6px;
+  font-weight: 400;
+}
+.voptions textarea,
+.stylerow textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.7;
+  resize: vertical;
+}
+.voptions small {
+  line-height: 2;
+  font-size: 13px;
+}
+.voptions .primary {
+  margin-top: auto;
+  min-height: 48px;
+  font-size: 15px;
+}
+.bookchecks {
+  display: grid;
+  gap: 5px;
+  max-height: 130px;
+  overflow: auto;
+}
+.vcontrols {
+  flex-wrap: wrap;
+  margin: 14px 0 5px;
+}
+.vstatus {
+  margin-top: 15px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.vstatus b {
+  color: var(--primary);
+}
+.vstatus progress {
+  width: 100%;
+  height: 10px;
+  margin: 8px 0;
+}
+.volumes a {
+  text-decoration: none;
+}
+.vreader {
+  margin-top: 18px;
+}
+.vreader textarea {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 15px;
+  margin-top: 8px;
+  font-size: 16px;
+  width: 100%;
+  height: 290px;
+  resize: vertical;
+}
+.vreader textarea:read-only {
+  background: var(--bg);
+}
+.vnav select {
+  width: auto !important;
+}
+.vnav {
+  flex-wrap: wrap;
+}
+.volumes .panel > small {
+  margin-top: 10px;
+}
+.volumes .panel h3[dir="auto"] {
+  text-align: right;
+}
+.volumes .primary:disabled {
+  cursor: not-allowed;
+}
+@media (max-width: 790px) {
+  .vupload,
+  .vreader {
+    grid-template-columns: 1fr;
+  }
+  .vdrop img {
+    width: 110px;
+  }
+  .vreader textarea {
+    height: 200px;
+  }
+  .vupload {
+    gap: 18px;
+  }
+  .vgrid {
+    gap: 12px;
+  }
+  .voptions label select {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 680px) {
+  .paste.whole {
+    left: 134px;
+  }
+  .volumes h2 {
+    font-size: 20px;
+  }
+  .vcontrols .control {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .vdrop {
+    gap: 6px;
+    padding: 12px;
+  }
+  .vstatus .row {
+    gap: 3px;
+    font-size: 11px;
+  }
+  .vreader textarea {
+    height: 180px;
+  }
+}
+.vscan {
+  margin-top: 14px;
+}
+.vscan summary {
+  color: var(--primary);
+  cursor: pointer;
+}
+.vscan img {
+  max-width: 100%;
+  max-height: 500px;
+  display: block;
+  margin: 10px auto;
+}
+.stylelink {
+  background: var(--soft);
+  border-radius: 13px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.stylelink .row,
+.stylelink summary,
+.bookstyle summary,
+.inline {
+  color: var(--primary);
+}
+.inline {
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 650;
+  margin-top: 8px;
+}
+.stylelink summary,
+.bookstyle summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.stylelink small {
+  line-height: 1.85;
+  color: var(--ink);
+  opacity: 0.76;
+}
+.stylerow {
+  padding-top: 10px;
+  margin: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.stylelink button[role="switch"] {
+  display: flex;
+  background: #48676c;
+  border-radius: 20px;
+  padding: 3px;
+  width: 39px;
+  justify-content: flex-end;
+}
+.stylelink button[role="switch"][aria-checked="true"] {
+  background: var(--primary);
+  justify-content: flex-start;
+}
+.stylelink button[role="switch"] span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+.forms {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 5px 0;
+}
+.forms span {
+  font-size: 12px;
+  padding: 3px 10px;
+  background: var(--bg);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}

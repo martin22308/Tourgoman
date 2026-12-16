@@ -1,0 +1,8 @@
+-r requirements.txt
+celery==5.7.0
+minio==7.2.20
+onnxruntime==1.32.0
+pytest==9.2.0
+redis==8.2.0
+tesserocr==2.13.0
+tokenizers==0.23.3

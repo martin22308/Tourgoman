@@ -74,7 +74,17 @@ async function api(path, body?, method = body ? "POST" : "GET") {
     },
     body: form ? body : JSON.stringify(body),
   });
-  const data = await res.json();
+  const raw = await res.text();
+  let data: any = {};
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    if (res.status === 413)
+      throw Error("حجم الملف أكبر من حد Vercel المسموح به (4.5 ميغابايت). جرّب ملفًا أصغر أو مضغوطًا.");
+    if (res.status === 504 || res.status === 502)
+      throw Error("استغرقت معالجة الملف وقتًا أطول من حد الخادم. جرّب ملفًا أصغر.");
+    throw Error(`خطأ من الخادم (${res.status}). تحقق من سجلات Vercel.`);
+  }
   if (!res.ok)
     throw Error(
       typeof data.detail === "string" ? data.detail : "تحقق من الحقول المدخلة",

@@ -33,20 +33,6 @@
 3. من قاموس المصطلحات أضف `Knowledge` ← `المعرفة`. في المترجم أدخل `Knowledge is the key to a better future.` واضبط عدد المقاطع على 1 من زر المنزلقات. يمكن اختبار الاسترجاع هناك دون استهلاك أي طلب ترجمة. جرّب `Los peces viven en el mar.` بالإسبانية لاسترجاع الصفحة الثانية.
 4. راجع المسودة والمقاطع الظاهرة أسفلها. الرقم هو تشابه دلالي وليس ثقة بالترجمة. المراجع هي المقاطع المرسلة فعلًا لا إثبات تأثيرها السببي. عدّل النص العربي مباشرة ثم احفظ، أو اعتمد لحفظ الزوج في الذاكرة. يُصدّر زر التنزيل TXT/JSON/DOCX. يعتمد زر النطق على المتصفح وقد يستخدم خدمة الجهاز.
 
-## تشغيل محلي (Linux، Python 3.11 أو 3.12، Node 22)
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-python download_models.py
-npm ci
-npm run build
-cp .env.example .env
-# اضبط أحد مساري الترجمة أدناه ثم:
-set -a; . ./.env; set +a
-uvicorn api:app --port 8000
-```
 
 افتح `http://127.0.0.1:8000`، والتوثيق `/docs`. لا تشغّل خادم تطوير على جذر المشروع الذي يحتوي الأسرار. بعد أي تغيير بالواجهة أعد `npm run build`. `download_models.py` يجلب tokenizer ونموذج multilingual-e5-small الكمي ONNX بمتجهات 384 بُعدًا من Xenova وملفات العربية والإنجليزية والإسبانية لـ Tesseract ويتحقق من SHA-256. يلزم الإنترنت للتثبيت الأول فقط عند التشغيل المحلي. قد تحتاج libgomp1 ومكتبات Tesseract/Leptonica عند غياب عجلات بايثون المناسبة. يعمل وضع التطوير بـ SQLite وملفات في data/ وعامل خلفي واحد وبحث تشابه جيبي دقيق في الذاكرة. لا تستخدم عدة عمليات خادم لهذا الوضع؛ توقف العملية يقطع طابورها.
 
@@ -59,10 +45,7 @@ uvicorn api:app --port 8000
 راجع رخصة Qwen2.5-3B-Instruct، خصوصًا قبل الاستخدام التجاري. المثال للاختبار، والنموذج غير مضمّن في التنزيل:
 
 ```sh
-npm install --no-save node-llama-cpp@3.14.5
-curl -fL https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf -o models/qwen.gguf
-echo '9c9f56a391a3abbd5b89d0245bf6106081bcc3173119d4229235dd9d23253f94  models/qwen.gguf' | sha256sum -c -
-```
+
 
 اجعل `LLM_KEY` فارغًا و`LOCAL_MODEL=models/qwen.gguf` في `.env` ثم أعد تحميل المتغيرات وتشغيل Uvicorn. يحتاج النموذج إلى نحو 1.93 GB على القرص وذاكرة مناسبة. يُشغّل الاستدلال محليًا عبر `local.mjs` دون خدمة خارجية، وقد يستغرق عشرات الثواني. يقيّد المحارف بالعربية والأرقام والترقيم، لذا قد يعرّب الرموز اللاتينية والأسماء. راجع النتائج يدويًا؛ استخدم مقاطع قصيرة ولا تعتمد الترجمة التقنية آليًا. سقف المحرر 5000 حرف وإخراج النموذج المحلي 900 token؛ قد يرفض السياق الطويل أو يختصر ناتجه. للكتب استخدم مساحة ترجمة الكتب بدل محرر النص المفرد.
 
@@ -70,17 +53,7 @@ echo '9c9f56a391a3abbd5b89d0245bf6106081bcc3173119d4229235dd9d23253f94  models/q
 
 يتضمن PostgreSQL/pgvector وRedis وCelery وMinIO وخادم API يقدم بناء React الثابت من النطاق نفسه. يستخدم هذا التكوين مزود الترجمة الخارجي فقط. يتطلب Docker Compose v2 واتصالًا لتحميل الصور والتضمينات.
 
-```sh
-cp .env.example .env
-openssl rand -hex 32 # ضع الناتج في DB_PASSWORD
-openssl rand -hex 32 # ضع ناتجًا مختلفًا في STORAGE_PASSWORD
-# اضبط LLM_KEY وLLM_MODEL وقاعدة المزوّد عند الحاجة
-chmod 600 .env
-docker compose config --quiet
-docker compose up --build -d
-docker compose ps
-docker compose logs -f api worker
-```
+
 
 المنفذ 8000. `docker compose down` يبقي المجلدات الدائمة؛ تجنّب `down -v` إلا لمحوها. قبل أي إتاحة عامة ضع Reverse Proxy مع TLS وحد أقصى 101 MiB للطلب ومحدد معدل موزع، واضبط HTTPS=1. يفعّل ذلك ملفات تعريف ارتباط Secure وPartitioned للعرض المضمّن. تعطيل ملفات ارتباط الطرف الثالث كليًا قد يتطلب فتح المعاينة في نافذة منفصلة. مسار Compose لم يُشغّل في بيئة المعاينة لغياب Docker؛ لا يُعد إعداد إنتاج نهائيًا.
 
@@ -91,12 +64,7 @@ docker compose logs -f api worker
 - `/api/v1/health` للصحة، و`/api/v1/auth/guest` لجلسة زائر. كل طلب يغيّر الحالة يحتاج ترويسة `X-Tarjuman: 1` مع ملف ارتباط الجلسة. حقل الملف `file_in`. يعيد رفع كتاب وطلب ترجمة `job_id`؛ تابع `/api/v1/jobs/{id}` ثم استخدم `result` مع `/api/v1/translations/{id}` أو `/api/v1/books/{id}`. تعديل المصطلحات عبر POST `/api/v1/glossary?id=...`. تقدم المهام بالاستطلاع الدوري.
 
 ```sh
-python -m pytest -q                      # قاعدة مؤقتة، تضمينات وOCR حقيقيان، مزود اختبار ما لم يحدد LOCAL_MODEL
-LOCAL_MODEL=models/qwen.gguf python -m pytest -q
-npm test                                # فحص TypeScript
-npx playwright install chromium
-node browser-test.mjs                   # يتطلب خادمًا يعمل بنموذج محلي على 8000 أو TEST_URL
-```
+
 
 ## حدود هذه النسخة
 

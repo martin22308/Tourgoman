@@ -32,7 +32,6 @@ from engine import (
     AR,
     copied,
 )
-import numpy as np
 import volumes
 import style_memory
 import theology
@@ -251,7 +250,7 @@ def index(b, j):
                         r["num"],
                         chapter,
                         t,
-                        js(v.round(7).tolist()),
+                        js([round(float(x), 7) for x in v]),
                     )
                     n += 1
         progress(j, 40 + int(58 * (i + 1) / len(rows)))
@@ -300,13 +299,13 @@ def retrieve(q, u):
     if not ids:
         return []
     v = embed([q.text], True)[0]
-    params = [js(v.tolist())] if PG else []
+    params = [js([float(x) for x in v])] if PG else []
     score = "1-(c.embedding <=> ?::vector) as score" if PG else "c.embedding"
     sql = f"select c.id,c.body as text,c.page,c.chapter,c.book as book_id,b.title,b.author,b.genre,{score} from chunks c join books b on b.id=c.book where b.owner=? and c.book in ({','.join('?' for _ in ids)})"
     rows = run(sql + (" order by score desc limit 60" if PG else ""), *params, u, *ids)
     if not PG:
         for r in rows:
-            r["score"] = float(np.dot(v, json.loads(r.pop("embedding"))))
+            r["score"] = float(sum(a * b for a, b in zip(v, json.loads(r.pop("embedding")))))
         rows.sort(key=lambda r: -r["score"])
     min_score = float(os.getenv("MIN_SCORE", "0.68"))
     eligible = []

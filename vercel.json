@@ -1,6 +1,11 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{dist/**,public/**,samples/**,node_modules/**,models/**,data/**,*.png,*.zip,*.mjs,*.cjs,*.tsx,*.ts,*.css,*.md,test_app.py}"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

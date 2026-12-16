@@ -1,6 +1,5 @@
-import os, io, re, json, subprocess, zipfile, unicodedata
+import os, io, re, json, math, subprocess, zipfile, unicodedata
 from functools import lru_cache
-import numpy as np
 import httpx
 from pydantic import BaseModel, Field
 
@@ -113,10 +112,16 @@ def embed(texts, query=False):
         )
         if res.status_code != 200:
             raise Problem("تعذر إنشاء التضمينات من المزوّد الخارجي. تحقق من LLM_KEY وEMBED_MODEL.")
-        vecs = np.array([d["embedding"][:384] for d in res.json()["data"]], dtype=np.float32)
-        if vecs.shape[1] < 384:
-            vecs = np.pad(vecs, ((0, 0), (0, 384 - vecs.shape[1])))
-        return vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-9)
+        out = []
+        for d in res.json()["data"]:
+            row = [float(x) for x in d["embedding"][:384]]
+            if len(row) < 384:
+                row.extend([0.0] * (384 - len(row)))
+            norm = max(math.sqrt(sum(x * x for x in row)), 1e-9)
+            out.append([x / norm for x in row])
+        return out
+    import numpy as np
+
     ids = [
         tokenizer()
         .encode(("query: " if query else "passage: ") + clean(t, True))
@@ -132,7 +137,7 @@ def embed(texts, query=False):
         None, dict(input_ids=x, attention_mask=mask, token_type_ids=np.zeros_like(x))
     )[0]
     v = (h * mask[:, :, None]).sum(1) / mask.sum(1)[:, None]
-    return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    return (v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)).tolist()
 
 
 def validate(data, ext):

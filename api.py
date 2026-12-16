@@ -35,6 +35,7 @@ from engine import (
 import volumes
 import style_memory
 import theology
+import pdf2word
 
 init()
 app = FastAPI(title="ترجمان")
@@ -579,18 +580,42 @@ def job(id: str, u=U):
     return own("jobs", id, u)
 
 
+@api.post("/uploads/chunk")
+def upload_chunk(
+    chunk: UploadFile,
+    index: int = Form(...),
+    total: int = Form(...),
+    upload_id: str = Form(""),
+    u=U,
+):
+    check(0 <= index < total <= 40, "عدد الأجزاء غير صالح", 400)
+    up = upload_id or uid()
+    data = chunk.file.read(4 * 1024**2 + 1)
+    check(0 < len(data) <= 4 * 1024**2, "حجم الجزء غير صالح", 400)
+    put_chunk(u, up, index, data)
+    return {"upload_id": up}
+
+
 @api.post("/books/upload", status_code=202)
 def upload(
-    file_in: UploadFile,
+    file_in: UploadFile | None = None,
     author: str = Form(""),
     genre: str = Form(""),
     title: str = Form(""),
+    upload_id: str = Form(""),
+    upload_chunks: int = Form(0),
+    filename: str = Form(""),
     u=U,
 ):
     rate("b" + u, 10)
-    data = file_in.file.read(100 * 1024**2 + 1)
+    if upload_id:
+        data = take_chunks(u, upload_id, upload_chunks)
+        name = Path(filename or "")
+    else:
+        check(file_in is not None, "اختر ملفًا للرفع", 400)
+        data = file_in.file.read(100 * 1024**2 + 1)
+        name = Path(file_in.filename or "")
     check(0 < len(data) <= 100 * 1024**2, "ملف فارغ أو يتجاوز 100 ميغابايت", 400)
-    name = Path(file_in.filename or "")
     ext = name.suffix.lower()[1:]
     validate(data, ext)
     b = uid()
@@ -847,6 +872,7 @@ if not os.getenv("REDIS_URL"):
     )
 volume_routes = APIRouter(prefix="/api/v1")
 volumes.install(volume_routes, user, own, rate, Query, enqueue, check, save, Pair)
+pdf2word.install(volume_routes, user, rate, check)
 app.include_router(volume_routes)
 app.include_router(api)
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False))

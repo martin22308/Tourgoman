@@ -14,6 +14,6 @@ COPY download_models.py ./
 RUN python download_models.py && mkdir data && chown worker data
 COPY --from=web /src/dist dist
 COPY samples samples
-COPY api.py theology.py engine.py style_memory.py volumes.py store.py test_app.py ./
+COPY api.py theology.py engine.py style_memory.py volumes.py pdf2word.py store.py test_app.py ./
 USER worker
 CMD ["sh","-c","uvicorn api:app --host 0.0.0.0 --port ${PORT:-8000}"]

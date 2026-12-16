@@ -39,6 +39,7 @@ import {
   LayoutGrid,
   Globe,
   Play,
+  FileText,
 } from "lucide-react";
 import "@fontsource-variable/noto-sans-arabic";
 import "@fontsource-variable/inter";
@@ -63,16 +64,44 @@ const icons = [
 const styles = [...STYLE_KEYS];
 const base = "/api/v1/";
 
+const CHUNK_BYTES = 3 * 1024 * 1024;
+
 async function api(path, body?, method = body ? "POST" : "GET") {
-  const form = body instanceof FormData;
+  let payload = body;
+  if (payload instanceof FormData && path !== "uploads/chunk") {
+    const fileIn = payload.get("file_in");
+    if (fileIn instanceof File && fileIn.size > CHUNK_BYTES) {
+      const total = Math.ceil(fileIn.size / CHUNK_BYTES);
+      let uploadId = "";
+      for (let i = 0; i < total; i++) {
+        const slice = fileIn.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
+        const cf = new FormData();
+        cf.append("chunk", slice, fileIn.name);
+        cf.append("index", String(i));
+        cf.append("total", String(total));
+        if (uploadId) cf.append("upload_id", uploadId);
+        const r = await api("uploads/chunk", cf);
+        uploadId = r.upload_id;
+      }
+      const next = new FormData();
+      payload.forEach((v, k) => {
+        if (k !== "file_in") next.append(k, v);
+      });
+      next.append("upload_id", uploadId);
+      next.append("upload_chunks", String(total));
+      next.append("filename", fileIn.name);
+      payload = next;
+    }
+  }
+  const form = payload instanceof FormData;
   const res = await fetch(base + path, {
     method,
     headers: {
       "x-tarjuman": "1",
       ...guestHeaders(),
-      ...(!form && body ? { "Content-Type": "application/json" } : {}),
+      ...(!form && payload ? { "Content-Type": "application/json" } : {}),
     },
-    body: form ? body : JSON.stringify(body),
+    body: form ? payload : JSON.stringify(payload),
   });
   const raw = await res.text();
   let data: any = {};
@@ -939,6 +968,8 @@ function App() {
 
                 <h3>{t.quick.title}</h3>
                 <div className="cards">{cards}</div>
+
+                <PdfToWordCard uiLang={uiLang} />
               </>
             ) : (
               <>
@@ -1571,4 +1602,165 @@ function App() {
     </div>
   );
 }
+function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
+  const ar = uiLang === "ar";
+  const [pdfFile, setPdfFile] = state<File | null>(null);
+  const [busy, setBusy] = state(false);
+  const [status, setStatus] = state("");
+  const [pct, setPct] = state(0);
+  const [err, setErr] = state("");
+  const [doneUrl, setDoneUrl] = state("");
+  const [doneName, setDoneName] = state("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  function pick(f?: File | null) {
+    if (!f) return;
+    if (!f.name.toLowerCase().endsWith(".pdf")) {
+      setErr(ar ? "يرجى اختيار ملف PDF فقط" : "Please choose a PDF file");
+      return;
+    }
+    setPdfFile(f);
+    setErr("");
+    setStatus("");
+    setPct(0);
+    if (doneUrl) {
+      URL.revokeObjectURL(doneUrl);
+      setDoneUrl("");
+    }
+  }
+
+  async function convert() {
+    if (!pdfFile || busy) return;
+    setBusy(true);
+    setErr("");
+    setPct(5);
+    setStatus(ar ? "جاري رفع وفحص صفحات الملف..." : "Uploading and scanning PDF pages...");
+    try {
+      const form = new FormData();
+      form.append("file_in", pdfFile);
+      const init = await api("pdf2word/init", form);
+      const total = Number(init.total_pages || 1);
+      const ocrPages = Number(init.ocr_pages || 0);
+      const batchSize = ocrPages > 0 ? 2 : 20;
+
+      for (let start = 0; start < total; start += batchSize) {
+        const currentEnd = Math.min(total, start + batchSize);
+        setStatus(
+          ar
+            ? `جاري قراءة الصفحات ${start + 1}–${currentEnd} من ${total}${ocrPages > 0 ? " (OCR ذكي)" : ""}...`
+            : `Extracting pages ${start + 1}–${currentEnd} of ${total}${ocrPages > 0 ? " (Smart OCR)" : ""}...`,
+        );
+        const bf = new FormData();
+        bf.append("start", String(start));
+        bf.append("count", String(batchSize));
+        const r = await api(`pdf2word/${init.doc_id}/batch`, bf);
+        setPct(10 + Math.round((80 * Number(r.done || currentEnd)) / total));
+      }
+
+      setStatus(ar ? "جاري إنشاء ملف Word (.docx)..." : "Building Word (.docx) document...");
+      setPct(95);
+      const res = await fetch(`${base}pdf2word/${init.doc_id}/download`, {
+        headers: { "x-tarjuman": "1", ...guestHeaders() },
+      });
+      if (!res.ok) throw Error(ar ? "تعذّر تنزيل ملف Word" : "Failed to download Word file");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const outName = (init.filename || pdfFile.name.replace(/\.pdf$/i, "")) + ".docx";
+      setDoneUrl(url);
+      setDoneName(outName);
+      setPct(100);
+      setStatus(
+        ar
+          ? `تم التحويل بنجاح (${total} صفحة${ocrPages > 0 ? ` — منها ${ocrPages} صفحة OCR` : ""})`
+          : `Converted successfully (${total} pages${ocrPages > 0 ? ` — ${ocrPages} OCR` : ""})`,
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = outName;
+      document.body.append(a);
+      a.click();
+      a.remove();
+    } catch (e: any) {
+      setErr(e?.message || (ar ? "تعذّر تحويل الملف" : "Conversion failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="p2w-card">
+      <div className="p2w-head">
+        <div className="p2w-icon">
+          <FileText size={22} />
+        </div>
+        <div>
+          <h3>{ar ? "تحويل PDF إلى Word (مع OCR ذكي)" : "PDF to Word (Smart OCR)"}</h3>
+          <small>
+            {ar
+              ? "ارفع أي ملف PDF — نصي أو مصوّر (Scanned) — ليقرأه الموقع ويكتبه في ملف Word قابل للتعديل بكل تفاصيله وتنسيقه."
+              : "Upload any text or scanned PDF to extract its full text, headings, and tables into an editable Word (.docx) file."}
+          </small>
+        </div>
+      </div>
+
+      <div
+        className="p2w-drop"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          pick(e.dataTransfer.files?.[0]);
+        }}
+        onClick={() => !busy && inputRef.current?.click()}
+      >
+        <UploadCloud size={22} />
+        <span>
+          {pdfFile
+            ? `${pdfFile.name} (${(pdfFile.size / 1024 / 1024).toFixed(2)} MB)`
+            : ar
+              ? "اسحب ملف PDF هنا أو اضغط لاختيار ملف"
+              : "Drop a PDF file here or click to browse"}
+        </span>
+        <input
+          ref={inputRef}
+          hidden
+          type="file"
+          accept=".pdf,application/pdf"
+          onChange={(e) => pick(e.target.files?.[0])}
+        />
+      </div>
+
+      {busy && (
+        <div className="p2w-progress">
+          <div className="p2w-bar">
+            <div className="p2w-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <small>{status}</small>
+        </div>
+      )}
+
+      {!busy && status && !err && <div className="p2w-ok">{status}</div>}
+      {err && <div className="p2w-err">{err}</div>}
+
+      <div className="p2w-actions">
+        <button className="primary" disabled={!pdfFile || busy} onClick={convert}>
+          {busy ? <LoaderCircle size={17} className="spin" /> : <Sparkles size={17} />}
+          {busy
+            ? ar
+              ? "جاري التحويل..."
+              : "Converting..."
+            : ar
+              ? "تحويل إلى Word"
+              : "Convert to Word"}
+        </button>
+        {doneUrl && (
+          <a className="control p2w-dl" href={doneUrl} download={doneName}>
+            <Download size={16} />
+            {ar ? "تنزيل ملف Word مرة أخرى" : "Download Word again"}
+          </a>
+        )}
+      </div>
+    </section>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(<App />);

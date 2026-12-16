@@ -1115,3 +1115,16 @@ form {
   padding: 9px 14px;
   border-radius: 10px;
 }
+.p2w-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--sub);
+  cursor: pointer;
+}
+.p2w-opt input {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+}

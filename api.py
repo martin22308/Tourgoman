@@ -598,7 +598,7 @@ def upload_chunk(
     upload_id: str = Form(""),
     u=U,
 ):
-    check(0 <= index < total <= 40, "عدد الأجزاء غير صالح", 400)
+    check(0 <= index < total <= 60, "عدد الأجزاء غير صالح", 400)
     up = upload_id or uid()
     data = chunk.file.read(4 * 1024**2 + 1)
     check(0 < len(data) <= 4 * 1024**2, "حجم الجزء غير صالح", 400)

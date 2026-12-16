@@ -64,7 +64,7 @@ const icons = [
 const styles = [...STYLE_KEYS];
 const base = "/api/v1/";
 
-const CHUNK_BYTES = 3 * 1024 * 1024;
+const CHUNK_BYTES = Math.floor(2.5 * 1024 * 1024);
 
 async function api(path, body?, method = body ? "POST" : "GET") {
   let payload = body;
@@ -1605,6 +1605,7 @@ function App() {
 function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
   const ar = uiLang === "ar";
   const [pdfFile, setPdfFile] = state<File | null>(null);
+  const [forceOcr, setForceOcr] = state(false);
   const [busy, setBusy] = state(false);
   const [status, setStatus] = state("");
   const [pct, setPct] = state(0);
@@ -1638,10 +1639,11 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
     try {
       const form = new FormData();
       form.append("file_in", pdfFile);
+      form.append("force_ocr", forceOcr ? "1" : "0");
       const init = await api("pdf2word/init", form);
       const total = Number(init.total_pages || 1);
       const ocrPages = Number(init.ocr_pages || 0);
-      const batchSize = ocrPages > 0 ? 2 : 20;
+      const batchSize = ocrPages > 0 ? 1 : 20;
 
       for (let start = 0; start < total; start += batchSize) {
         const currentEnd = Math.min(total, start + batchSize);
@@ -1740,6 +1742,20 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
 
       {!busy && status && !err && <div className="p2w-ok">{status}</div>}
       {err && <div className="p2w-err">{err}</div>}
+
+      <label className="p2w-opt">
+        <input
+          type="checkbox"
+          checked={forceOcr}
+          disabled={busy}
+          onChange={(e) => setForceOcr(e.target.checked)}
+        />
+        <span>
+          {ar
+            ? "قراءة كل الصفحات والصور بالـ OCR الذكي (مناسب للكتب المصوّرة أو الصفحات التي تحتوي على صور بنصوص)"
+            : "Force Smart Vision OCR on all pages (best for scanned books or pages with embedded text images)"}
+        </span>
+      </label>
 
       <div className="p2w-actions">
         <button className="primary" disabled={!pdfFile || busy} onClick={convert}>

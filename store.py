@@ -131,7 +131,7 @@ def put_chunk(owner: str, upload_id: str, index: int, data: bytes):
 
 
 def take_chunks(owner: str, upload_id: str, total: int) -> bytes:
-    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 40):
+    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 60):
         raise ValueError("invalid chunked upload")
     keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(total)]
     if PG and not os.getenv("S3_HOST"):

@@ -18,7 +18,7 @@ from fastapi import Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from PIL import Image
 
-from engine import AR, REMOTE, Problem, ocr as local_ocr
+from engine import AR, REMOTE, Problem, ocr as local_ocr, vision_ocr_bytes
 from store import file, take_chunks, uid
 
 _AR_RX = re.compile(AR)
@@ -44,26 +44,37 @@ def _set_rtl_table(table):
     tblPr.append(bidi)
 
 
+def _image_coverage(page) -> float:
+    page_area = max(float(page.rect.width * page.rect.height), 1.0)
+    covered = 0.0
+    try:
+        for info in page.get_image_info(xrefs=True):
+            bbox = info.get("bbox")
+            if bbox and len(bbox) == 4:
+                w = max(0.0, float(bbox[2]) - float(bbox[0]))
+                h = max(0.0, float(bbox[3]) - float(bbox[1]))
+                covered += w * h
+    except Exception:
+        if page.get_images():
+            return 0.5
+    return min(1.0, covered / page_area)
+
+
 def _needs_ocr(text: str, page) -> bool:
     cleaned = text.strip()
-    if len(cleaned) < 25:
-        return bool(page.get_images()) or len(cleaned) < 5
+    imgs = page.get_images()
     if cleaned.count("\ufffd") > 4:
         return True
+    if not imgs:
+        return len(cleaned) < 5
+    cov = _image_coverage(page)
     readable = len(_AR_RX.findall(cleaned)) + len(_LATIN_RX.findall(cleaned))
-    if readable < 12 and page.get_images():
+    # Page has a large image (scanned page or figure with text) and limited selectable text
+    if cov >= 0.25 and readable < 350:
+        return True
+    if readable < 60:
         return True
     return False
-
-
-def _vision_model() -> str:
-    explicit = (os.getenv("OCR_MODEL") or "").strip()
-    if explicit:
-        return explicit
-    base = (os.getenv("LLM_BASE") or "").strip().lower()
-    if "groq.com" in base:
-        return "qwen/qwen3.8-27b"
-    return (os.getenv("LLM_MODEL") or "gpt-4o-mini").strip()
 
 
 def _vision_ocr_page(jpeg_bytes: bytes) -> str:
@@ -71,56 +82,7 @@ def _vision_ocr_page(jpeg_bytes: bytes) -> str:
         with Image.open(io.BytesIO(jpeg_bytes)) as im:
             text, _ = local_ocr(im)
             return text.strip()
-
-    b64 = base64.b64encode(jpeg_bytes).decode("ascii")
-    base = os.getenv("LLM_BASE", "https://api.openai.com/v1").strip().rstrip("/")
-    model = _vision_model()
-    prompt = (
-        "انسخ كل النصوص الموجودة في هذه الصفحة بدقة تامة كما هي دون أي اختصار أو تلخيص أو ترجمة أو تعليق.\n"
-        "- حافظ على العناوين باستخدام # و ## و ###.\n"
-        "- حافظ على الفقرات، القوائم (- أو 1.)، الهوامش، وأرقام الآيات أو الفقرات.\n"
-        "- إذا وُجد جدول، اكتبه بصيغة Markdown table (| عمود 1 | عمود 2 |).\n"
-        "- حافظ على النص العريض بـ **نص**.\n"
-        "- أعد نص الصفحة فقط مباشرة دون أي مقدمات."
-    )
-    try:
-        res = httpx.post(
-            base + "/chat/completions",
-            headers={"Authorization": "Bearer " + REMOTE.strip()},
-            json={
-                "model": model,
-                "temperature": 0.05,
-                "max_tokens": 4096,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
-                            },
-                        ],
-                    }
-                ],
-            },
-            timeout=50,
-        )
-    except httpx.HTTPError as e:
-        raise Problem(f"تعذر الاتصال بنموذج الرؤية ({model}): {type(e).__name__}")
-    if res.status_code != 200:
-        err_msg = ""
-        try:
-            err_msg = res.json().get("error", {}).get("message", "")[:120]
-        except Exception:
-            pass
-        raise Problem(
-            f"تعذر قراءة الصفحة عبر نموذج الرؤية ({model} — كود {res.status_code})"
-            + (f": {err_msg}" if err_msg else "")
-        )
-    content = (res.json()["choices"][0]["message"].get("content") or "").strip()
-    content = re.sub(r"^```(?:markdown|md|text)?\s*|\s*```$", "", content, flags=re.S).strip()
-    return unicodedata.normalize("NFKC", content)
+    return vision_ocr_bytes(jpeg_bytes, structured=True)
 
 
 def _extract_native_page(page) -> dict:
@@ -362,6 +324,7 @@ def install(api, user, rate, check):
         upload_id: str = Form(""),
         upload_chunks: int = Form(0),
         filename: str = Form(""),
+        force_ocr: str = Form("0"),
         u=U,
     ):
         rate("p2w" + u, 12)
@@ -379,12 +342,13 @@ def install(api, user, rate, check):
         )
         import pymupdf as pdf
 
+        force = force_ocr in ("1", "true", "True", "yes")
         with pdf.open(stream=data, filetype="pdf") as doc:
             check(not doc.needs_pass and 0 < len(doc) <= 500, "الملف مشفر أو يتجاوز 500 صفحة", 400)
             total = len(doc)
             ocr_flags = []
             for p in doc:
-                ocr_flags.append(_needs_ocr(p.get_text(), p))
+                ocr_flags.append(True if force else _needs_ocr(p.get_text(), p))
 
         doc_id = uid()
         file(f"p2w_pdf_{u}_{doc_id}", "put", data)

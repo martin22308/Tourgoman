@@ -85,7 +85,7 @@ def sources(data, ext, lang):
         for n, p in enumerate(doc, 1):
             t = p.get_text(sort=True)
             conf = None
-            if (not LATIN.search(t) and p.get_images()) or t.count("�") > 5:
+            if (len(LATIN.findall(t)) < 30 and p.get_images()) or t.count("\ufffd") > 4:
                 scale = min(2.8, 3000 / max(p.rect.width, p.rect.height))
                 pix = p.get_pixmap(
                     matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB

@@ -1,4 +1,4 @@
-import os, io, re, json, math, subprocess, zipfile, unicodedata
+import os, io, re, json, math, base64, hashlib, subprocess, zipfile, unicodedata
 from functools import lru_cache
 import httpx
 from pydantic import BaseModel, Field
@@ -91,35 +91,60 @@ def session():
     )
 
 
+def _hash_embed(texts):
+    """Pure-Python 384-dim word + char 3-gram L2-normalized embedding fallback."""
+    out = []
+    for t in texts:
+        s = clean(t, True).lower()
+        vec = [0.0] * 384
+        words = s.split()
+        for w in words:
+            h = int.from_bytes(hashlib.blake2b(w.encode("utf-8"), digest_size=4).digest(), "little")
+            vec[h % 384] += 2.0
+            if len(w) >= 3:
+                for i in range(len(w) - 2):
+                    g = w[i : i + 3]
+                    gh = int.from_bytes(hashlib.blake2b(g.encode("utf-8"), digest_size=4).digest(), "little")
+                    vec[gh % 384] += 1.0
+        norm = max(math.sqrt(sum(x * x for x in vec)), 1e-9)
+        out.append([x / norm for x in vec])
+    return out
+
+
 def embed(texts, query=False):
     onnx_path = os.path.join(MODEL, "model_quantized.onnx")
     if not os.path.exists(onnx_path) or os.getenv("EMBED_API") == "1":
-        if not REMOTE:
-            raise Problem("اضبط LLM_KEY لاستخدام البحث الدلالي السحابي على Vercel")
+        embed_base = (os.getenv("EMBED_BASE") or os.getenv("LLM_BASE", "https://api.openai.com/v1")).strip().rstrip("/")
+        embed_key = (os.getenv("EMBED_KEY") or REMOTE or "").strip()
+        # Groq does not offer an /embeddings endpoint; use local hash fallback unless EMBED_BASE is set.
+        if not embed_key or ("groq.com" in embed_base.lower() and not os.getenv("EMBED_BASE")):
+            return _hash_embed(texts)
         cleaned = [clean(t, True) or " " for t in texts]
         payload = {
-            "model": os.getenv("EMBED_MODEL", "text-embedding-3-small"),
+            "model": os.getenv("EMBED_MODEL", "text-embedding-3-small").strip(),
             "input": cleaned,
         }
         if "text-embedding-3" in payload["model"]:
             payload["dimensions"] = 384
-        res = httpx.post(
-            os.getenv("LLM_BASE", "https://api.openai.com/v1").rstrip("/")
-            + "/embeddings",
-            headers={"Authorization": "Bearer " + REMOTE},
-            json=payload,
-            timeout=60,
-        )
-        if res.status_code != 200:
-            raise Problem("تعذر إنشاء التضمينات من المزوّد الخارجي. تحقق من LLM_KEY وEMBED_MODEL.")
-        out = []
-        for d in res.json()["data"]:
-            row = [float(x) for x in d["embedding"][:384]]
-            if len(row) < 384:
-                row.extend([0.0] * (384 - len(row)))
-            norm = max(math.sqrt(sum(x * x for x in row)), 1e-9)
-            out.append([x / norm for x in row])
-        return out
+        try:
+            res = httpx.post(
+                embed_base + "/embeddings",
+                headers={"Authorization": "Bearer " + embed_key},
+                json=payload,
+                timeout=60,
+            )
+            if res.status_code != 200:
+                return _hash_embed(texts)
+            out = []
+            for d in res.json()["data"]:
+                row = [float(x) for x in d["embedding"][:384]]
+                if len(row) < 384:
+                    row.extend([0.0] * (384 - len(row)))
+                norm = max(math.sqrt(sum(x * x for x in row)), 1e-9)
+                out.append([x / norm for x in row])
+            return out
+        except Exception:
+            return _hash_embed(texts)
     import numpy as np
 
     ids = [
@@ -167,11 +192,83 @@ def validate(data, ext):
     raise Problem("صيغة الملف غير مدعومة أو محتواه تالف")
 
 
+def vision_model() -> str:
+    explicit = (os.getenv("OCR_MODEL") or "").strip()
+    if explicit:
+        return explicit
+    base = (os.getenv("LLM_BASE") or "").strip().lower()
+    if "groq.com" in base:
+        return "qwen/qwen3.8-27b"
+    return (os.getenv("LLM_MODEL") or "gpt-4o-mini").strip()
+
+
+def vision_ocr_bytes(jpeg_bytes: bytes, structured: bool = False) -> str:
+    if not REMOTE:
+        raise Problem("اضبط LLM_KEY لاستخدام التعرّف الضوئي السحابي (Vision OCR).")
+    b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+    base = os.getenv("LLM_BASE", "https://api.openai.com/v1").strip().rstrip("/")
+    model = vision_model()
+    prompt = (
+        "انسخ كل النصوص الموجودة في هذه الصورة بدقة تامة كما هي دون أي اختصار أو تلخيص أو ترجمة أو تعليق.\n"
+        "- حافظ على العناوين باستخدام # و ## و ###.\n"
+        "- حافظ على الفقرات، القوائم (- أو 1.)، الهوامش، وأرقام الآيات أو الفقرات.\n"
+        "- إذا وُجد جدول، اكتبه بصيغة Markdown table (| عمود 1 | عمود 2 |).\n"
+        "- حافظ على النص العريض بـ **نص**.\n"
+        "- أعد نص الصفحة فقط مباشرة دون أي مقدمات."
+        if structured
+        else "استخرج وانسخ كل النص المكتوب داخل هذه الصورة بدقة تامة كما هو بلغته الأصلية دون أي تعليق أو تلخيص أو ترجمة. أعد النص فقط."
+    )
+    try:
+        res = httpx.post(
+            base + "/chat/completions",
+            headers={"Authorization": "Bearer " + REMOTE.strip()},
+            json={
+                "model": model,
+                "temperature": 0.05,
+                "max_tokens": 4096,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                            },
+                        ],
+                    }
+                ],
+            },
+            timeout=50,
+        )
+    except httpx.HTTPError as e:
+        raise Problem(f"تعذر الاتصال بنموذج الرؤية ({model}): {type(e).__name__}")
+    if res.status_code != 200:
+        err_msg = ""
+        try:
+            err_msg = res.json().get("error", {}).get("message", "")[:140]
+        except Exception:
+            pass
+        raise Problem(
+            f"تعذر قراءة الصورة عبر نموذج الرؤية ({model} — كود {res.status_code})"
+            + (f": {err_msg}" if err_msg else "")
+        )
+    content = (res.json()["choices"][0]["message"].get("content") or "").strip()
+    content = re.sub(r"^```(?:markdown|md|text)?\s*|\s*```$", "", content, flags=re.S).strip()
+    return unicodedata.normalize("NFKC", content)
+
+
 def ocr(im, lang="ara"):
     try:
         import tesserocr
     except ImportError:
-        raise Problem("التعرّف الضوئي (OCR) غير متاح في بيئة Vercel؛ ارفع ملفًا نصيًا.")
+        if REMOTE:
+            copy = im.copy()
+            copy.thumbnail((1800, 2400))
+            buf = io.BytesIO()
+            copy.convert("RGB").save(buf, format="JPEG", quality=85, optimize=True)
+            return vision_ocr_bytes(buf.getvalue(), structured=False), 90
+        raise Problem("التعرّف الضوئي (OCR) يتطلب ضبط LLM_KEY أو تثبيت tesserocr محليًا.")
 
     im.thumbnail((2400, 3200))
     with tesserocr.PyTessBaseAPI(path=MODEL, lang=lang) as api:
@@ -190,7 +287,7 @@ def extract(data, ext):
                 t = unicodedata.normalize("NFKC", page.get_text())
                 t = re.sub(r"^([.؟!])([^\n]+)", r"\2\1", t, flags=re.M)
                 t = re.sub(r"\bا([أإ])ل", r"ال\1", t)
-                if len(re.findall(AR, t)) < 10 or t.count("�") > 5:
+                if len(re.findall(AR, t)) < 15 or t.count("\ufffd") > 4 or (len(t.strip()) < 160 and bool(page.get_images())):
                     scale = min(2.7, 3000 / max(page.rect.width, page.rect.height))
                     pix = page.get_pixmap(
                         matrix=pdf.Matrix(scale, scale), colorspace=pdf.csRGB

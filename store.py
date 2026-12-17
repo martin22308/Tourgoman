@@ -44,6 +44,34 @@ def first(q, *a):
     return next(iter(run(q, *a)), None)
 
 
+def reclaim_storage(aggressive: bool = False):
+    """Remove stale temporary upload chunks / pdf2word blobs and vacuum Postgres."""
+    if not PG or os.getenv("S3_HOST"):
+        return
+    try:
+        import psycopg
+
+        with psycopg.connect(PG, autocommit=True) as c:
+            c.execute("delete from files where id like 'chunk_%' or id like 'p2w_%'")
+            if aggressive:
+                c.execute(
+                    "delete from files where id not in (select id from books) and id not in (select id from volumes)"
+                )
+                c.execute(
+                    "delete from files where length(data) > 2097152 and id in (select id from books where status in ('ready','review','failed'))"
+                )
+            c.execute("vacuum (full) files")
+    except Exception:
+        try:
+            import psycopg
+
+            with psycopg.connect(PG, autocommit=True) as c:
+                c.execute("delete from files where id like 'chunk_%' or id like 'p2w_%'")
+                c.execute("vacuum files")
+        except Exception:
+            pass
+
+
 def init():
     with db() as sql:
         if PG:
@@ -104,11 +132,22 @@ def file(key, op="get", data=None):
                 r.release_conn()
     elif PG:
         if op == "put":
-            run(
-                "insert into files(id,data) values(?,?) on conflict(id) do update set data=excluded.data",
-                key,
-                data,
-            )
+            try:
+                run(
+                    "insert into files(id,data) values(?,?) on conflict(id) do update set data=excluded.data",
+                    key,
+                    data,
+                )
+            except Exception as e:
+                if "DiskFull" in type(e).__name__ or "1024 MB" in str(e) or "size limit" in str(e):
+                    reclaim_storage(aggressive=True)
+                    run(
+                        "insert into files(id,data) values(?,?) on conflict(id) do update set data=excluded.data",
+                        key,
+                        data,
+                    )
+                else:
+                    raise
         elif op == "delete":
             run("delete from files where id=?", key)
         else:

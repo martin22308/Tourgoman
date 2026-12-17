@@ -293,7 +293,10 @@ def ingest(b, j, u):
             accepted,
         )
         progress(j, 1 + int(38 * (i + 1) / total))
-    return index(b, j)
+    res = index(b, j)
+    if PG and not os.getenv("S3_HOST") and len(data) > 2 * 1024 * 1024:
+        file(b, "delete")
+    return res
 
 
 def retrieve(q, u):
@@ -599,6 +602,8 @@ def upload_chunk(
     u=U,
 ):
     check(0 <= index < total <= 60, "عدد الأجزاء غير صالح", 400)
+    if index == 0 and not upload_id and PG and not os.getenv("S3_HOST"):
+        reclaim_storage(aggressive=False)
     up = upload_id or uid()
     data = chunk.file.read(4 * 1024**2 + 1)
     check(0 < len(data) <= 4 * 1024**2, "حجم الجزء غير صالح", 400)

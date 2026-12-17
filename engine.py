@@ -1,4 +1,4 @@
-import os, io, re, json, math, base64, hashlib, subprocess, zipfile, unicodedata
+import os, io, re, json, math, time, base64, hashlib, subprocess, zipfile, unicodedata
 from functools import lru_cache
 import httpx
 from pydantic import BaseModel, Field
@@ -21,6 +21,33 @@ AR = r"[ء-ي]"
 
 class Problem(Exception):
     pass
+
+
+class RateLimited(Exception):
+    def __init__(self, msg: str, retry_after: float = 15.0):
+        super().__init__(msg)
+        self.retry_after = max(2.0, min(float(retry_after), 65.0))
+
+
+def _parse_retry_after(res) -> float:
+    ra = res.headers.get("retry-after")
+    if ra:
+        try:
+            return float(ra)
+        except ValueError:
+            pass
+    try:
+        msg = res.json().get("error", {}).get("message", "")
+        m = re.search(r"try again in\s+(?:(\d+)m)?([\d.]+)(ms|s)", msg, re.I)
+        if m:
+            mins = float(m.group(1) or 0)
+            val = float(m.group(2))
+            if m.group(3).lower() == "ms":
+                val /= 1000.0
+            return mins * 60.0 + val + 1.5
+    except Exception:
+        pass
+    return 15.0
 
 
 def clean(text, strip=False):
@@ -218,31 +245,42 @@ def vision_ocr_bytes(jpeg_bytes: bytes, structured: bool = False) -> str:
         if structured
         else "استخرج وانسخ كل النص المكتوب داخل هذه الصورة بدقة تامة كما هو بلغته الأصلية دون أي تعليق أو تلخيص أو ترجمة. أعد النص فقط."
     )
-    try:
-        res = httpx.post(
-            base + "/chat/completions",
-            headers={"Authorization": "Bearer " + REMOTE.strip()},
-            json={
-                "model": model,
-                "temperature": 0.05,
-                "max_tokens": 4096,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
-                            },
-                        ],
-                    }
-                ],
-            },
-            timeout=50,
-        )
-    except httpx.HTTPError as e:
-        raise Problem(f"تعذر الاتصال بنموذج الرؤية ({model}): {type(e).__name__}")
+    for attempt in range(2):
+        try:
+            res = httpx.post(
+                base + "/chat/completions",
+                headers={"Authorization": "Bearer " + REMOTE.strip()},
+                json={
+                    "model": model,
+                    "temperature": 0.05,
+                    "max_tokens": 4096,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                                },
+                            ],
+                        }
+                    ],
+                },
+                timeout=45,
+            )
+        except httpx.HTTPError as e:
+            raise Problem(f"تعذر الاتصال بنموذج الرؤية ({model}): {type(e).__name__}")
+        if res.status_code == 429:
+            wait = _parse_retry_after(res)
+            if attempt == 0 and wait <= 10.0:
+                time.sleep(wait)
+                continue
+            raise RateLimited(
+                f"تجاوز مؤقت لحد السرعة في المزوّد ({model}) — إعادة المحاولة تلقائيًا بعد {int(math.ceil(wait))} ثانية.",
+                retry_after=wait,
+            )
+        break
     if res.status_code != 200:
         err_msg = ""
         try:
@@ -406,20 +444,25 @@ def generate(
         system += ' أعد JSON صالحًا بالمفاتيح {"translation": "نص الترجمة", "notes": [], "used_terms": []}.'
         base = os.getenv("LLM_BASE", "https://api.openai.com/v1").strip().rstrip("/")
         model_name = os.environ["LLM_MODEL"].strip()
-        res = httpx.post(
-            base + "/chat/completions",
-            headers={"Authorization": "Bearer " + REMOTE.strip()},
-            json={
-                "model": model_name,
-                "temperature": 0.15,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-            },
-            timeout=100,
-        )
+        for attempt in range(2):
+            res = httpx.post(
+                base + "/chat/completions",
+                headers={"Authorization": "Bearer " + REMOTE.strip()},
+                json={
+                    "model": model_name,
+                    "temperature": 0.15,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+                timeout=100,
+            )
+            if res.status_code == 429 and attempt == 0:
+                time.sleep(min(_parse_retry_after(res), 12.0))
+                continue
+            break
         if res.status_code != 200:
             raise Problem("رفض مزوّد الترجمة الطلب. تحقق من إعدادات الخادم والرصيد.")
         raw_content = (res.json()["choices"][0]["message"].get("content") or "").strip()

@@ -156,12 +156,12 @@ def _extract_native_page(page) -> dict:
 
 
 def _extract_ocr_page(page, pdf_mod) -> dict:
-    scale = min(1.8, 1600 / max(page.rect.width, page.rect.height, 1))
+    scale = min(1.5, 1400 / max(page.rect.width, page.rect.height, 1))
     pix = page.get_pixmap(matrix=pdf_mod.Matrix(scale, scale), colorspace=pdf_mod.csRGB)
     im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
     del pix
     buf = io.BytesIO()
-    im.save(buf, format="JPEG", quality=82, optimize=True)
+    im.save(buf, format="JPEG", quality=78, optimize=True)
     del im
     jpeg = buf.getvalue()
     del buf
@@ -364,12 +364,12 @@ def install(api, user, rate, check):
             name = Path(filename or "document.pdf")
         else:
             check(file_in is not None, "اختر ملف PDF للتحويل", 400)
-            data = file_in.file.read(100 * 1024**2 + 1)
+            data = file_in.file.read(250 * 1024**2 + 1)
             size = len(data)
             name = Path(file_in.filename or "document.pdf")
             check(
-                0 < size <= 100 * 1024**2 and data.startswith(b"%PDF-"),
-                "يرجى رفع ملف PDF صالح بحد أقصى 100 ميغابايت",
+                0 < size <= 250 * 1024**2 and data.startswith(b"%PDF-"),
+                "يرجى رفع ملف PDF صالح بحد أقصى 250 ميغابايت",
                 400,
             )
             tmp.write_bytes(data)
@@ -377,11 +377,11 @@ def install(api, user, rate, check):
             del data
         with open(tmp, "rb") as f:
             head = f.read(5)
-        if not (0 < size <= 100 * 1024**2 and head == b"%PDF-"):
+        if not (0 < size <= 250 * 1024**2 and head == b"%PDF-"):
             tmp.unlink(missing_ok=True)
             if upload_id:
                 delete_chunks(u, upload_id, upload_chunks)
-            check(False, "يرجى رفع ملف PDF صالح بحد أقصى 100 ميغابايت", 400)
+            check(False, "يرجى رفع ملف PDF صالح بحد أقصى 250 ميغابايت", 400)
 
         import pymupdf as pdf
 
@@ -389,8 +389,8 @@ def install(api, user, rate, check):
         force = force_ocr in ("1", "true", "True", "yes")
         with pdf.open(str(tmp)) as doc:
             check(
-                not doc.needs_pass and 0 < len(doc) <= 500,
-                "الملف مشفر أو يتجاوز 500 صفحة",
+                not doc.needs_pass and 0 < len(doc) <= 1500,
+                "الملف مشفر أو يتجاوز 1500 صفحة",
                 400,
             )
             total = len(doc)

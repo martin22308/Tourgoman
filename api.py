@@ -22,6 +22,7 @@ from docx.oxml import OxmlElement
 from store import *
 from engine import (
     Problem,
+    RateLimited,
     embed,
     clean,
     chunks,
@@ -69,8 +70,8 @@ def rate(k, n):
 async def guard(req: Request, call_next):
     if req.method not in ("HEAD", "GET") and req.headers.get("x-tarjuman") != "1":
         return JSONResponse({"detail": "طلب غير صالح"}, 403)
-    if int(req.headers.get("content-length", "0")) > 101 * 1024**2:
-        return JSONResponse({"detail": "الحد الأقصى 100 ميغابايت"}, 413)
+    if int(req.headers.get("content-length", "0")) > 260 * 1024**2:
+        return JSONResponse({"detail": "الحد الأقصى 250 ميغابايت"}, 413)
     res = await call_next(req)
     res.headers["X-Content-Type-Options"] = "nosniff"
     res.headers["Referrer-Policy"] = "no-referrer"
@@ -82,6 +83,15 @@ async def guard(req: Request, call_next):
 @app.exception_handler(Problem)
 async def problem(req, exc):
     return JSONResponse({"detail": str(exc)}, 400)
+
+
+@app.exception_handler(RateLimited)
+async def rate_limited(req, exc):
+    return JSONResponse(
+        {"detail": str(exc), "retry_after": exc.retry_after},
+        429,
+        headers={"Retry-After": str(int(exc.retry_after))},
+    )
 
 
 @app.exception_handler(Exception)
@@ -601,7 +611,7 @@ def upload_chunk(
     upload_id: str = Form(""),
     u=U,
 ):
-    check(0 <= index < total <= 60, "عدد الأجزاء غير صالح", 400)
+    check(0 <= index < total <= 110, "عدد الأجزاء غير صالح", 400)
     if index == 0 and not upload_id and PG and not os.getenv("S3_HOST"):
         reclaim_storage(aggressive=False)
     up = upload_id or uid()
@@ -628,9 +638,9 @@ def upload(
         name = Path(filename or "")
     else:
         check(file_in is not None, "اختر ملفًا للرفع", 400)
-        data = file_in.file.read(100 * 1024**2 + 1)
+        data = file_in.file.read(250 * 1024**2 + 1)
         name = Path(file_in.filename or "")
-    check(0 < len(data) <= 100 * 1024**2, "ملف فارغ أو يتجاوز 100 ميغابايت", 400)
+    check(0 < len(data) <= 250 * 1024**2, "ملف فارغ أو يتجاوز 250 ميغابايت", 400)
     ext = name.suffix.lower()[1:]
     validate(data, ext)
     b = uid()

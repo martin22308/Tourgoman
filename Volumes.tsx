@@ -177,7 +177,7 @@ export default function Volumes({
     fail("");
     if (
       !/\.(pdf|docx|txt|epub)$/i.test(f.name) ||
-      f.size > 100 * 1024 ** 2 ||
+      f.size > 250 * 1024 ** 2 ||
       !f.size
     ) {
       choose(undefined);

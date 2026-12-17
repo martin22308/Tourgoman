@@ -172,7 +172,7 @@ def put_chunk(owner: str, upload_id: str, index: int, data: bytes):
 def stream_chunks_to_file(
     owner: str, upload_id: str, total: int, dest: Path, delete_chunks: bool = True
 ) -> int:
-    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 60):
+    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 110):
         raise ValueError("invalid chunked upload")
     keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(total)]
     written = 0
@@ -203,7 +203,7 @@ def stream_chunks_to_file(
 def delete_chunks(owner: str, upload_id: str, total: int):
     if not upload_id or not upload_id.isalnum() or len(upload_id) > 64:
         return
-    keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(min(max(total, 0), 60))]
+    keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(min(max(total, 0), 110))]
     if not keys:
         return
     if PG and not os.getenv("S3_HOST"):
@@ -216,7 +216,7 @@ def delete_chunks(owner: str, upload_id: str, total: int):
 
 
 def take_chunks(owner: str, upload_id: str, total: int) -> bytes:
-    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 60):
+    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 110):
         raise ValueError("invalid chunked upload")
     tmp = DATA / f"assemble_{upload_id}.bin"
     try:

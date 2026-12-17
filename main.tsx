@@ -114,10 +114,14 @@ async function api(path, body?, method = body ? "POST" : "GET") {
       throw Error("استغرقت معالجة الملف وقتًا أطول من حد الخادم. جرّب ملفًا أصغر.");
     throw Error(`خطأ من الخادم (${res.status}). تحقق من سجلات Vercel.`);
   }
-  if (!res.ok)
-    throw Error(
+  if (!res.ok) {
+    const err: any = Error(
       typeof data.detail === "string" ? data.detail : "تحقق من الحقول المدخلة",
     );
+    err.status = res.status;
+    err.retryAfter = Number(data.retry_after || res.headers.get("retry-after") || 0);
+    throw err;
+  }
   return data;
 }
 
@@ -1653,11 +1657,31 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
         const bf = new FormData();
         bf.append("start", String(start));
         bf.append("count", forceOcr ? "1" : "15");
-        const r = await api(`pdf2word/${init.doc_id}/batch`, bf);
+        let r: any;
+        try {
+          r = await api(`pdf2word/${init.doc_id}/batch`, bf);
+        } catch (e: any) {
+          if (e?.status === 429) {
+            const waitSec = Math.max(5, Math.min(Math.ceil(e.retryAfter || 15), 65));
+            for (let s = waitSec; s > 0; s--) {
+              setStatus(
+                ar
+                  ? `حد السرعة المؤقت في المزوّد — استكمال تلقائي خلال ${s} ثانية (الصفحة ${start + 1} من ${total})...`
+                  : `Provider rate limit — auto-resuming in ${s}s (page ${start + 1} of ${total})...`,
+              );
+              await new Promise((ok) => setTimeout(ok, 1000));
+            }
+            continue;
+          }
+          throw e;
+        }
         ocrPages = Number(r.ocr_done || 0);
         const next = Number(r.next || start + 1);
         start = next > start ? next : start + 1;
         setPct(10 + Math.round((80 * Number(r.done || start)) / total));
+        if (r.used_ocr && start < total) {
+          await new Promise((ok) => setTimeout(ok, 1200));
+        }
       }
 
       setStatus(ar ? "جاري إنشاء ملف Word (.docx)..." : "Building Word (.docx) document...");

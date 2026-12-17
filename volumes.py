@@ -319,13 +319,13 @@ def install(api, user, own, rate, Query, enqueue, check, save, Pair):
             data = take_chunks(u, upload_id, upload_chunks)
             name = Path(filename or "")
         else:
-            check(file_in is not None, "اختر كتابًا مدعومًا حتى 100 ميغابايت", 400)
-            data = file_in.file.read(100 * 1024**2 + 1)
+            check(file_in is not None, "اختر كتابًا مدعومًا حتى 250 ميغابايت", 400)
+            data = file_in.file.read(250 * 1024**2 + 1)
             name = Path(file_in.filename or "")
         ext = name.suffix[1:].lower()
         check(
-            0 < len(data) <= 100 * 1024**2 and ext in ("epub", "pdf", "docx", "txt"),
-            "اختر كتابًا مدعومًا حتى 100 ميغابايت",
+            0 < len(data) <= 250 * 1024**2 and ext in ("epub", "pdf", "docx", "txt"),
+            "اختر كتابًا مدعومًا حتى 250 ميغابايت",
             400,
         )
         if ext == "epub":

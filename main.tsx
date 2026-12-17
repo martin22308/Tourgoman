@@ -49,6 +49,7 @@ import Volumes from "./Volumes";
 import { TheologySwitch, TheologyReview } from "./Theology";
 import { guestHeaders, newGuest, downloadFile, Preview } from "./session";
 import { I18N, STYLE_KEYS, UiLang } from "./i18n";
+import { extractPdfInBrowser, OcrLang } from "./browserOcr";
 
 const icons = [
   Languages,
@@ -1609,6 +1610,8 @@ function App() {
 function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
   const ar = uiLang === "ar";
   const [pdfFile, setPdfFile] = state<File | null>(null);
+  const [ocrMode, setOcrMode] = state<"local" | "cloud">("local");
+  const [ocrLang, setOcrLang] = state<OcrLang>("ara+eng");
   const [forceOcr, setForceOcr] = state(false);
   const [busy, setBusy] = state(false);
   const [status, setStatus] = state("");
@@ -1617,6 +1620,7 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
   const [doneUrl, setDoneUrl] = state("");
   const [doneName, setDoneName] = state("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   function pick(f?: File | null) {
     if (!f) return;
@@ -1634,13 +1638,86 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
     }
   }
 
+  function stop() {
+    abortRef.current?.abort();
+  }
+
   async function convert() {
     if (!pdfFile || busy) return;
     setBusy(true);
     setErr("");
-    setPct(5);
-    setStatus(ar ? "جاري رفع وفحص صفحات الملف..." : "Uploading and scanning PDF pages...");
+    setPct(3);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     try {
+      if (ocrMode === "local") {
+        setStatus(ar ? "جاري تجهيز محرّك الـ OCR المحلي في المتصفح..." : "Loading local browser OCR engine...");
+        const res = await extractPdfInBrowser(pdfFile, {
+          forceOcr,
+          lang: ocrLang,
+          signal: ctrl.signal,
+          onProgress: (p) => {
+            const ratio = p.total ? p.done / p.total : 0;
+            setPct(Math.max(5, Math.min(92, Math.round(5 + ratio * 87))));
+            if (p.phase === "loading") {
+              setStatus(ar ? "جاري فتح ملف PDF على جهازك..." : "Opening PDF locally...");
+            } else if (p.phase === "ocr") {
+              setStatus(
+                ar
+                  ? `قراءة OCR محلي بدون حدود — صفحة ${Math.min(p.done + 1, p.total)} من ${p.total}...`
+                  : `Local unlimited OCR — page ${Math.min(p.done + 1, p.total)} of ${p.total}...`,
+              );
+            } else {
+              setStatus(
+                ar
+                  ? `استخراج النص — صفحة ${Math.min(p.done + 1, p.total)} من ${p.total}...`
+                  : `Extracting text — page ${Math.min(p.done + 1, p.total)} of ${p.total}...`,
+              );
+            }
+          },
+        });
+
+        setStatus(ar ? "جاري إنشاء ملف Word (.docx)..." : "Building Word (.docx) document...");
+        setPct(95);
+        const fname = pdfFile.name.replace(/\.pdf$/i, "");
+        const dlRes = await fetch(`${base}pdf2word/build`, {
+          method: "POST",
+          headers: {
+            "x-tarjuman": "1",
+            "Content-Type": "application/json",
+            ...guestHeaders(),
+          },
+          body: JSON.stringify({ filename: fname, pages: res.pages }),
+        });
+        if (!dlRes.ok) {
+          let detail = ar ? "تعذّر إنشاء ملف Word" : "Failed to build Word file";
+          try {
+            const j = await dlRes.json();
+            if (typeof j.detail === "string") detail = j.detail;
+          } catch {}
+          throw Error(detail);
+        }
+        const blob = await dlRes.blob();
+        const url = URL.createObjectURL(blob);
+        const outName = fname + ".docx";
+        setDoneUrl(url);
+        setDoneName(outName);
+        setPct(100);
+        setStatus(
+          ar
+            ? `تم التحويل بنجاح محليًا (${res.totalPages} صفحة${res.ocrPages > 0 ? ` — منها ${res.ocrPages} صفحة OCR` : ""})`
+            : `Converted locally (${res.totalPages} pages${res.ocrPages > 0 ? ` — ${res.ocrPages} OCR` : ""})`,
+        );
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = outName;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        return;
+      }
+
+      setStatus(ar ? "جاري رفع وفحص صفحات الملف..." : "Uploading and scanning PDF pages...");
       const form = new FormData();
       form.append("file_in", pdfFile);
       form.append("force_ocr", forceOcr ? "1" : "0");
@@ -1649,10 +1726,11 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
       let ocrPages = 0;
       let start = 0;
       while (start < total) {
+        if (ctrl.signal.aborted) throw Error(ar ? "تم إيقاف العملية" : "Cancelled");
         setStatus(
           ar
-            ? `جاري قراءة الصفحات (${start + 1} من ${total})${forceOcr ? " — OCR ذكي" : ""}...`
-            : `Extracting pages (${start + 1} of ${total})${forceOcr ? " — Smart OCR" : ""}...`,
+            ? `جاري قراءة الصفحات (${start + 1} من ${total})${forceOcr ? " — OCR سحابي" : ""}...`
+            : `Extracting pages (${start + 1} of ${total})${forceOcr ? " — Cloud OCR" : ""}...`,
         );
         const bf = new FormData();
         bf.append("start", String(start));
@@ -1664,6 +1742,7 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
           if (e?.status === 429) {
             const waitSec = Math.max(5, Math.min(Math.ceil(e.retryAfter || 15), 65));
             for (let s = waitSec; s > 0; s--) {
+              if (ctrl.signal.aborted) throw Error(ar ? "تم إيقاف العملية" : "Cancelled");
               setStatus(
                 ar
                   ? `حد السرعة المؤقت في المزوّد — استكمال تلقائي خلال ${s} ثانية (الصفحة ${start + 1} من ${total})...`
@@ -1710,6 +1789,7 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
     } catch (e: any) {
       setErr(e?.message || (ar ? "تعذّر تحويل الملف" : "Conversion failed"));
     } finally {
+      abortRef.current = null;
       setBusy(false);
     }
   }
@@ -1756,6 +1836,43 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
         />
       </div>
 
+      <div className="p2w-controls">
+        <div className="p2w-modes">
+          <button
+            type="button"
+            className={"control" + (ocrMode === "local" ? " p2w-active" : "")}
+            disabled={busy}
+            onClick={() => setOcrMode("local")}
+          >
+            {ar ? "OCR محلي في المتصفح (مجاني وبدون حدود)" : "Local Browser OCR (Free & Unlimited)"}
+          </button>
+          <button
+            type="button"
+            className={"control" + (ocrMode === "cloud" ? " p2w-active" : "")}
+            disabled={busy}
+            onClick={() => setOcrMode("cloud")}
+          >
+            {ar ? "OCR سحابي (AI Vision)" : "Cloud AI Vision OCR"}
+          </button>
+        </div>
+
+        {ocrMode === "local" && (
+          <label className="p2w-lang">
+            <span>{ar ? "لغة القراءة:" : "OCR Language:"}</span>
+            <select
+              value={ocrLang}
+              disabled={busy}
+              onChange={(e) => setOcrLang(e.target.value as OcrLang)}
+            >
+              <option value="ara+eng">{ar ? "عربي + إنجليزي" : "Arabic + English"}</option>
+              <option value="ara">{ar ? "عربي فقط" : "Arabic only"}</option>
+              <option value="eng">{ar ? "إنجليزي فقط" : "English only"}</option>
+              <option value="spa">{ar ? "إسباني" : "Spanish"}</option>
+            </select>
+          </label>
+        )}
+      </div>
+
       {busy && (
         <div className="p2w-progress">
           <div className="p2w-bar">
@@ -1777,8 +1894,8 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
         />
         <span>
           {ar
-            ? "قراءة كل الصفحات والصور بالـ OCR الذكي (مناسب للكتب المصوّرة أو الصفحات التي تحتوي على صور بنصوص)"
-            : "Force Smart Vision OCR on all pages (best for scanned books or pages with embedded text images)"}
+            ? "قراءة كل الصفحات والصور بالـ OCR (مناسب للكتب المصوّرة أو الصفحات التي تحتوي على صور بنصوص)"
+            : "Force OCR on all pages (best for scanned books or pages with embedded text images)"}
         </span>
       </label>
 
@@ -1793,6 +1910,12 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
               ? "تحويل إلى Word"
               : "Convert to Word"}
         </button>
+        {busy && (
+          <button type="button" className="control" onClick={stop}>
+            <X size={16} />
+            {ar ? "إيقاف" : "Stop"}
+          </button>
+        )}
         {doneUrl && (
           <a className="control p2w-dl" href={doneUrl} download={doneName}>
             <Download size={16} />

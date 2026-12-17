@@ -3,7 +3,7 @@ WORKDIR /src
 COPY package*.json ./
 RUN npm ci
 COPY public public
-COPY main.tsx i18n.ts Theology.tsx theology.css session.tsx Volumes.tsx volumes.css index.html style.css tsconfig.json ./
+COPY main.tsx browserOcr.ts i18n.ts Theology.tsx theology.css session.tsx Volumes.tsx volumes.css index.html style.css tsconfig.json ./
 RUN npm run build
 FROM python:3.12-slim-bookworm
 WORKDIR /app

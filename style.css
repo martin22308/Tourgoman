@@ -1128,3 +1128,35 @@ form {
   width: 16px;
   height: 16px;
 }
+.p2w-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.p2w-modes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.p2w-active {
+  border-color: var(--primary) !important;
+  background: var(--soft) !important;
+  color: var(--primary) !important;
+}
+.p2w-lang {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.p2w-lang select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--ink);
+}

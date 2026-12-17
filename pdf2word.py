@@ -17,6 +17,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 from fastapi import Depends, File, Form, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from PIL import Image
 
 from engine import AR, REMOTE, Problem, ocr as local_ocr, vision_ocr_bytes
@@ -342,8 +343,32 @@ def _ensure_pdf_path(u: str, doc_id: str, meta: dict) -> Path:
     return tmp
 
 
+class BuildWordReq(BaseModel):
+    filename: str = Field(default="document", max_length=200)
+    pages: list[str] = Field(min_length=1, max_length=2000)
+
+
 def install(api, user, rate, check):
     U = Depends(user)
+
+    @api.post("/pdf2word/build")
+    def p2w_build(body: BuildWordReq, u=U):
+        rate("p2w_build" + u, 20)
+        pages_data = [{"mode": "ocr", "markdown": (p or "").strip()} for p in body.pages]
+        docx_bytes = build_docx(pages_data)
+        fname = (
+            re.sub(r"[^\w\-. \u0600-\u06FF]+", "_", body.filename or "document").strip()
+            or "document"
+        )
+        from urllib.parse import quote
+
+        return Response(
+            docx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={
+                "Content-Disposition": f"attachment; filename=\"converted.docx\"; filename*=UTF-8''{quote(fname)}.docx"
+            },
+        )
 
     @api.post("/pdf2word/init")
     def p2w_init(

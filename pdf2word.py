@@ -1,6 +1,7 @@
 """PDF to editable Word (.docx) converter with smart Vision OCR fallback."""
 
 import base64
+import gc
 import io
 import json
 import os
@@ -19,7 +20,7 @@ from fastapi.responses import Response
 from PIL import Image
 
 from engine import AR, REMOTE, Problem, ocr as local_ocr, vision_ocr_bytes
-from store import file, take_chunks, uid
+from store import DATA, delete_chunks, file, stream_chunks_to_file, uid
 
 _AR_RX = re.compile(AR)
 _LATIN_RX = re.compile(r"[A-Za-zÀ-ÿ]")
@@ -155,12 +156,17 @@ def _extract_native_page(page) -> dict:
 
 
 def _extract_ocr_page(page, pdf_mod) -> dict:
-    scale = min(2.0, 1800 / max(page.rect.width, page.rect.height, 1))
+    scale = min(1.8, 1600 / max(page.rect.width, page.rect.height, 1))
     pix = page.get_pixmap(matrix=pdf_mod.Matrix(scale, scale), colorspace=pdf_mod.csRGB)
     im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    del pix
     buf = io.BytesIO()
-    im.save(buf, format="JPEG", quality=85, optimize=True)
-    md = _vision_ocr_page(buf.getvalue())
+    im.save(buf, format="JPEG", quality=82, optimize=True)
+    del im
+    jpeg = buf.getvalue()
+    del buf
+    md = _vision_ocr_page(jpeg)
+    del jpeg
     return {"mode": "ocr", "markdown": md}
 
 
@@ -315,6 +321,27 @@ def build_docx(pages_data: list[dict]) -> bytes:
     return out.getvalue()
 
 
+def _ensure_pdf_path(u: str, doc_id: str, meta: dict) -> Path:
+    tmp = DATA / f"p2w_{doc_id}.pdf"
+    if tmp.exists() and tmp.stat().st_size > 0:
+        return tmp
+    if meta.get("upload_id"):
+        stream_chunks_to_file(
+            u,
+            meta["upload_id"],
+            int(meta.get("upload_chunks") or 0),
+            tmp,
+            delete_chunks=False,
+        )
+        return tmp
+    pdf_bytes = file(f"p2w_pdf_{u}_{doc_id}")
+    if not pdf_bytes:
+        raise Problem("تعذر العثور على الملف الأصلي، أعد رفع الملف")
+    tmp.write_bytes(pdf_bytes)
+    del pdf_bytes
+    return tmp
+
+
 def install(api, user, rate, check):
     U = Depends(user)
 
@@ -328,46 +355,71 @@ def install(api, user, rate, check):
         u=U,
     ):
         rate("p2w" + u, 12)
+        doc_id = uid()
+        tmp = DATA / f"p2w_{doc_id}.pdf"
         if upload_id:
-            data = take_chunks(u, upload_id, upload_chunks)
+            size = stream_chunks_to_file(
+                u, upload_id, upload_chunks, tmp, delete_chunks=False
+            )
             name = Path(filename or "document.pdf")
         else:
             check(file_in is not None, "اختر ملف PDF للتحويل", 400)
             data = file_in.file.read(100 * 1024**2 + 1)
+            size = len(data)
             name = Path(file_in.filename or "document.pdf")
-        check(
-            0 < len(data) <= 100 * 1024**2 and data.startswith(b"%PDF-"),
-            "يرجى رفع ملف PDF صالح بحد أقصى 100 ميغابايت",
-            400,
-        )
+            check(
+                0 < size <= 100 * 1024**2 and data.startswith(b"%PDF-"),
+                "يرجى رفع ملف PDF صالح بحد أقصى 100 ميغابايت",
+                400,
+            )
+            tmp.write_bytes(data)
+            file(f"p2w_pdf_{u}_{doc_id}", "put", data)
+            del data
+        with open(tmp, "rb") as f:
+            head = f.read(5)
+        if not (0 < size <= 100 * 1024**2 and head == b"%PDF-"):
+            tmp.unlink(missing_ok=True)
+            if upload_id:
+                delete_chunks(u, upload_id, upload_chunks)
+            check(False, "يرجى رفع ملف PDF صالح بحد أقصى 100 ميغابايت", 400)
+
         import pymupdf as pdf
 
+        pdf.TOOLS.store_maxsize = 32 * 1024 * 1024
         force = force_ocr in ("1", "true", "True", "yes")
-        with pdf.open(stream=data, filetype="pdf") as doc:
-            check(not doc.needs_pass and 0 < len(doc) <= 500, "الملف مشفر أو يتجاوز 500 صفحة", 400)
+        with pdf.open(str(tmp)) as doc:
+            check(
+                not doc.needs_pass and 0 < len(doc) <= 500,
+                "الملف مشفر أو يتجاوز 500 صفحة",
+                400,
+            )
             total = len(doc)
-            ocr_flags = []
-            for p in doc:
-                ocr_flags.append(True if force else _needs_ocr(p.get_text(), p))
+        pdf.TOOLS.store_shrink(100)
+        gc.collect()
 
-        doc_id = uid()
-        file(f"p2w_pdf_{u}_{doc_id}", "put", data)
         meta = {
             "filename": name.stem,
             "total": total,
-            "ocr_flags": ocr_flags,
+            "force_ocr": force,
+            "upload_id": upload_id,
+            "upload_chunks": upload_chunks,
+            "ocr_done": 0,
             "pages": [None] * total,
         }
-        file(f"p2w_meta_{u}_{doc_id}", "put", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+        file(
+            f"p2w_meta_{u}_{doc_id}",
+            "put",
+            json.dumps(meta, ensure_ascii=False).encode("utf-8"),
+        )
         return {
             "doc_id": doc_id,
             "filename": name.stem,
             "total_pages": total,
-            "ocr_pages": sum(1 for f in ocr_flags if f),
+            "force_ocr": force,
         }
 
     @api.post("/pdf2word/{doc_id}/batch")
-    def p2w_batch(doc_id: str, start: int = Form(...), count: int = Form(2), u=U):
+    def p2w_batch(doc_id: str, start: int = Form(...), count: int = Form(15), u=U):
         check(doc_id.isalnum() and len(doc_id) <= 64, "معرّف غير صالح", 400)
         raw_meta = file(f"p2w_meta_{u}_{doc_id}")
         check(bool(raw_meta), "انتهت صلاحية الجلسة، أعد رفع الملف", 404)
@@ -375,27 +427,51 @@ def install(api, user, rate, check):
         total = meta["total"]
         check(0 <= start < total, "رقم الصفحة غير صالح", 400)
 
-        pdf_bytes = file(f"p2w_pdf_{u}_{doc_id}")
-        check(bool(pdf_bytes), "تعذر العثور على الملف الأصلي", 404)
+        tmp = _ensure_pdf_path(u, doc_id, meta)
 
         import pymupdf as pdf
 
-        end = min(total, start + max(1, min(count, 25)))
+        pdf.TOOLS.store_maxsize = 32 * 1024 * 1024
+        end = min(total, start + max(1, min(count, 20)))
         processed = 0
-        with pdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        next_idx = start
+        used_ocr = False
+        with pdf.open(str(tmp)) as doc:
             for idx in range(start, end):
+                next_idx = idx + 1
                 if meta["pages"][idx] is not None:
                     continue
                 page = doc[idx]
-                if meta["ocr_flags"][idx]:
+                needs = bool(meta.get("force_ocr")) or _needs_ocr(page.get_text(), page)
+                if needs:
+                    if processed > 0:
+                        next_idx = idx
+                        break
                     meta["pages"][idx] = _extract_ocr_page(page, pdf)
-                else:
-                    meta["pages"][idx] = _extract_native_page(page)
+                    meta["ocr_done"] = int(meta.get("ocr_done", 0)) + 1
+                    used_ocr = True
+                    processed += 1
+                    pdf.TOOLS.store_shrink(100)
+                    break
+                meta["pages"][idx] = _extract_native_page(page)
                 processed += 1
+                pdf.TOOLS.store_shrink(100)
+        gc.collect()
 
-        file(f"p2w_meta_{u}_{doc_id}", "put", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+        file(
+            f"p2w_meta_{u}_{doc_id}",
+            "put",
+            json.dumps(meta, ensure_ascii=False).encode("utf-8"),
+        )
         done = sum(1 for p in meta["pages"] if p is not None)
-        return {"done": done, "total": total, "processed": processed, "next": end}
+        return {
+            "done": done,
+            "total": total,
+            "processed": processed,
+            "next": next_idx,
+            "used_ocr": used_ocr,
+            "ocr_done": int(meta.get("ocr_done", 0)),
+        }
 
     @api.get("/pdf2word/{doc_id}/download")
     def p2w_download(doc_id: str, u=U):
@@ -406,9 +482,14 @@ def install(api, user, rate, check):
         pages = [p or {"mode": "native", "blocks": [], "tables": []} for p in meta["pages"]]
         docx_bytes = build_docx(pages)
 
-        # Clean up temporary storage after export
-        file(f"p2w_pdf_{u}_{doc_id}", "delete")
+        # Clean up temporary storage & local cache after export
+        if meta.get("upload_id"):
+            delete_chunks(u, meta["upload_id"], int(meta.get("upload_chunks") or 0))
+        else:
+            file(f"p2w_pdf_{u}_{doc_id}", "delete")
         file(f"p2w_meta_{u}_{doc_id}", "delete")
+        (DATA / f"p2w_{doc_id}.pdf").unlink(missing_ok=True)
+        gc.collect()
 
         fname = re.sub(r"[^\w\-. \u0600-\u06FF]+", "_", meta.get("filename") or "document").strip() or "document"
         from urllib.parse import quote

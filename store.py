@@ -130,20 +130,58 @@ def put_chunk(owner: str, upload_id: str, index: int, data: bytes):
     file(f"chunk_{owner}_{upload_id}_{index}", "put", data)
 
 
-def take_chunks(owner: str, upload_id: str, total: int) -> bytes:
+def stream_chunks_to_file(
+    owner: str, upload_id: str, total: int, dest: Path, delete_chunks: bool = True
+) -> int:
     if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 60):
         raise ValueError("invalid chunked upload")
     keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(total)]
+    written = 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as f:
+        if PG and not os.getenv("S3_HOST"):
+            with db() as sql:
+                for k in keys:
+                    r = sql("select data from files where id=?", k).fetchone()
+                    if r and r["data"]:
+                        b = bytes(r["data"])
+                        f.write(b)
+                        written += len(b)
+                        del b
+                    if delete_chunks:
+                        sql("delete from files where id=?", k)
+        else:
+            for k in keys:
+                b = file(k)
+                f.write(b)
+                written += len(b)
+                del b
+                if delete_chunks:
+                    file(k, "delete")
+    return written
+
+
+def delete_chunks(owner: str, upload_id: str, total: int):
+    if not upload_id or not upload_id.isalnum() or len(upload_id) > 64:
+        return
+    keys = [f"chunk_{owner}_{upload_id}_{i}" for i in range(min(max(total, 0), 60))]
+    if not keys:
+        return
     if PG and not os.getenv("S3_HOST"):
-        parts = []
         with db() as sql:
             for k in keys:
-                r = sql("select data from files where id=?", k).fetchone()
-                parts.append(bytes(r["data"]) if r else b"")
                 sql("delete from files where id=?", k)
-        return b"".join(parts)
-    parts = []
-    for k in keys:
-        parts.append(file(k))
-        file(k, "delete")
-    return b"".join(parts)
+    else:
+        for k in keys:
+            file(k, "delete")
+
+
+def take_chunks(owner: str, upload_id: str, total: int) -> bytes:
+    if not upload_id.isalnum() or len(upload_id) > 64 or not (0 < total <= 60):
+        raise ValueError("invalid chunked upload")
+    tmp = DATA / f"assemble_{upload_id}.bin"
+    try:
+        stream_chunks_to_file(owner, upload_id, total, tmp, delete_chunks=True)
+        return tmp.read_bytes()
+    finally:
+        tmp.unlink(missing_ok=True)

@@ -1642,21 +1642,22 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
       form.append("force_ocr", forceOcr ? "1" : "0");
       const init = await api("pdf2word/init", form);
       const total = Number(init.total_pages || 1);
-      const ocrPages = Number(init.ocr_pages || 0);
-      const batchSize = ocrPages > 0 ? 1 : 20;
-
-      for (let start = 0; start < total; start += batchSize) {
-        const currentEnd = Math.min(total, start + batchSize);
+      let ocrPages = 0;
+      let start = 0;
+      while (start < total) {
         setStatus(
           ar
-            ? `جاري قراءة الصفحات ${start + 1}–${currentEnd} من ${total}${ocrPages > 0 ? " (OCR ذكي)" : ""}...`
-            : `Extracting pages ${start + 1}–${currentEnd} of ${total}${ocrPages > 0 ? " (Smart OCR)" : ""}...`,
+            ? `جاري قراءة الصفحات (${start + 1} من ${total})${forceOcr ? " — OCR ذكي" : ""}...`
+            : `Extracting pages (${start + 1} of ${total})${forceOcr ? " — Smart OCR" : ""}...`,
         );
         const bf = new FormData();
         bf.append("start", String(start));
-        bf.append("count", String(batchSize));
+        bf.append("count", forceOcr ? "1" : "15");
         const r = await api(`pdf2word/${init.doc_id}/batch`, bf);
-        setPct(10 + Math.round((80 * Number(r.done || currentEnd)) / total));
+        ocrPages = Number(r.ocr_done || 0);
+        const next = Number(r.next || start + 1);
+        start = next > start ? next : start + 1;
+        setPct(10 + Math.round((80 * Number(r.done || start)) / total));
       }
 
       setStatus(ar ? "جاري إنشاء ملف Word (.docx)..." : "Building Word (.docx) document...");

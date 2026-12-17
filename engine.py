@@ -278,28 +278,49 @@ def ocr(im, lang="ara"):
 
 def extract(data, ext):
     if ext == "pdf":
+        import gc
+        import tempfile
         import pymupdf as pdf
 
-        with pdf.open(stream=data, filetype="pdf") as doc:
-            if doc.needs_pass or not 0 < len(doc) <= 1500:
-                raise Problem("الملف مشفر أو يتجاوز 1500 صفحة")
-            for page in doc:
-                t = unicodedata.normalize("NFKC", page.get_text())
-                t = re.sub(r"^([.؟!])([^\n]+)", r"\2\1", t, flags=re.M)
-                t = re.sub(r"\bا([أإ])ل", r"ال\1", t)
-                if len(re.findall(AR, t)) < 15 or t.count("\ufffd") > 4 or (len(t.strip()) < 160 and bool(page.get_images())):
-                    scale = min(2.7, 3000 / max(page.rect.width, page.rect.height))
-                    pix = page.get_pixmap(
-                        matrix=pdf.Matrix(scale, scale), colorspace=pdf.csRGB
-                    )
-                    yield (
-                        *ocr(
-                            Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                        ),
-                        len(doc),
-                    )
-                else:
-                    yield t, None, len(doc)
+        pdf.TOOLS.store_maxsize = 32 * 1024 * 1024
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+            tf.write(data)
+            tmp_path = tf.name
+        try:
+            with pdf.open(tmp_path) as doc:
+                if doc.needs_pass or not 0 < len(doc) <= 1500:
+                    raise Problem("الملف مشفر أو يتجاوز 1500 صفحة")
+                total = len(doc)
+                for i, page in enumerate(doc):
+                    t = unicodedata.normalize("NFKC", page.get_text())
+                    t = re.sub(r"^([.؟!])([^\n]+)", r"\2\1", t, flags=re.M)
+                    t = re.sub(r"\bا([أإ])ل", r"ال\1", t)
+                    if (
+                        len(re.findall(AR, t)) < 15
+                        or t.count("\ufffd") > 4
+                        or (len(t.strip()) < 160 and bool(page.get_images()))
+                    ):
+                        scale = min(1.8, 1800 / max(page.rect.width, page.rect.height, 1))
+                        pix = page.get_pixmap(
+                            matrix=pdf.Matrix(scale, scale), colorspace=pdf.csRGB
+                        )
+                        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                        del pix
+                        res_t, res_c = ocr(im)
+                        del im
+                        yield res_t, res_c, total
+                    else:
+                        yield t, None, total
+                    if i % 5 == 4:
+                        pdf.TOOLS.store_shrink(100)
+                        gc.collect()
+        finally:
+            pdf.TOOLS.store_shrink(100)
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            gc.collect()
     elif ext in ("docx", "txt"):
         t = (
             data.decode("utf8")

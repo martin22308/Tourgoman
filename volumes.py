@@ -77,24 +77,43 @@ def sources(data, ext, lang):
                 )
         yield 1, "\n\n".join(parts), None, 1
         return
+    import gc
+    import os
+    import tempfile
     import pymupdf
 
-    with pymupdf.open(stream=data, filetype="pdf") as doc:
-        if doc.needs_pass or not 0 < len(doc) <= 1500:
-            raise Problem("تحقق من تشفير الكتاب وعدد الصفحات (حتى 1500)")
-        for n, p in enumerate(doc, 1):
-            t = p.get_text(sort=True)
-            conf = None
-            if (len(LATIN.findall(t)) < 30 and p.get_images()) or t.count("\ufffd") > 4:
-                scale = min(2.8, 3000 / max(p.rect.width, p.rect.height))
-                pix = p.get_pixmap(
-                    matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB
-                )
-                t, conf = ocr(
-                    Image.frombytes("RGB", (pix.width, pix.height), pix.samples),
-                    "eng" if lang == "en" else "spa",
-                )
-            yield n, t, conf, len(doc)
+    pymupdf.TOOLS.store_maxsize = 32 * 1024 * 1024
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+        tf.write(data)
+        tmp_path = tf.name
+    try:
+        with pymupdf.open(tmp_path) as doc:
+            if doc.needs_pass or not 0 < len(doc) <= 1500:
+                raise Problem("تحقق من تشفير الكتاب وعدد الصفحات (حتى 1500)")
+            total = len(doc)
+            for n, p in enumerate(doc, 1):
+                t = p.get_text(sort=True)
+                conf = None
+                if (len(LATIN.findall(t)) < 30 and p.get_images()) or t.count("\ufffd") > 4:
+                    scale = min(1.8, 1800 / max(p.rect.width, p.rect.height, 1))
+                    pix = p.get_pixmap(
+                        matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB
+                    )
+                    im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                    del pix
+                    t, conf = ocr(im, "eng" if lang == "en" else "spa")
+                    del im
+                yield n, t, conf, total
+                if n % 5 == 0:
+                    pymupdf.TOOLS.store_shrink(100)
+                    gc.collect()
+    finally:
+        pymupdf.TOOLS.store_shrink(100)
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        gc.collect()
 
 
 def split(text, limit=720):

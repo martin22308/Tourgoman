@@ -1611,7 +1611,7 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
   const ar = uiLang === "ar";
   const [pdfFile, setPdfFile] = state<File | null>(null);
   const [ocrMode, setOcrMode] = state<"local" | "cloud">("local");
-  const [ocrLang, setOcrLang] = state<OcrLang>("ara+eng");
+  const [ocrLang, setOcrLang] = state<OcrLang>("ara");
   const [forceOcr, setForceOcr] = state(false);
   const [busy, setBusy] = state(false);
   const [status, setStatus] = state("");
@@ -1864,8 +1864,8 @@ function PdfToWordCard({ uiLang }: { uiLang: UiLang }) {
               disabled={busy}
               onChange={(e) => setOcrLang(e.target.value as OcrLang)}
             >
+              <option value="ara">{ar ? "عربي فقط (الأفضل للكتب العربية)" : "Arabic only (Best for Arabic books)"}</option>
               <option value="ara+eng">{ar ? "عربي + إنجليزي" : "Arabic + English"}</option>
-              <option value="ara">{ar ? "عربي فقط" : "Arabic only"}</option>
               <option value="eng">{ar ? "إنجليزي فقط" : "English only"}</option>
               <option value="spa">{ar ? "إسباني" : "Spanish"}</option>
             </select>

@@ -1,6 +1,6 @@
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-export type OcrLang = "ara+eng" | "ara" | "eng" | "spa";
+export type OcrLang = "ara" | "ara+eng" | "eng" | "spa";
 
 export interface BrowserOcrProgress {
   done: number;
@@ -15,7 +15,64 @@ export interface BrowserOcrResult {
   ocrPages: number;
 }
 
-const AR_OR_LATIN = /[\u0621-\u064A A-Za-zÀ-ÿ]/g;
+const AR_CHARS = /[\u0621-\u064A]/g;
+const LATIN_CHARS = /[A-Za-zÀ-ÿ]/g;
+const NOISE_PUNCT = /[;:,.`'"()[\]{}|\\/~^$#@*+=<>_!?]/g;
+
+/**
+ * Detect broken hidden OCR text layers embedded inside scanned PDFs
+ * (e.g. English OCR previously run on an Arabic scan -> "a.i.t(ll a4,jJl :Jr-r':'l").
+ */
+function isGarbledNativeText(text: string, lang: OcrLang): boolean {
+  const s = text.trim();
+  if (!s || s.includes("\ufffd")) return true;
+
+  const arCount = (s.match(AR_CHARS) || []).length;
+  const latCount = (s.match(LATIN_CHARS) || []).length;
+  const readable = arCount + latCount;
+  if (readable < 50) return true;
+
+  // If user selected Arabic-only OCR, a page with almost no Arabic is likely a broken Latin OCR layer
+  if (lang === "ara" && arCount < 20) return true;
+
+  // High punctuation/symbol ratio is a strong signature of garbled OCR text
+  const nonSpace = s.replace(/\s+/g, "").length;
+  const punctCount = (s.match(NOISE_PUNCT) || []).length;
+  if (nonSpace > 30 && punctCount / nonSpace > 0.18) return true;
+
+  // Mixed punctuation/digits inside Latin tokens (e.g. "a4,jJl", "e,bs.e'(,Jt")
+  const tokens = s.split(/\s+/).filter((w) => w.length >= 3);
+  if (tokens.length >= 8) {
+    let weird = 0;
+    for (const tok of tokens) {
+      if (/[A-Za-z].*[;:,'"`()[\]{}|\\^~].*[A-Za-z]/.test(tok)) weird++;
+      else if (/[a-z][A-Z]/.test(tok)) weird++;
+    }
+    if (weird / tokens.length > 0.15) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Convert rendered PDF page canvas to crisp high-contrast grayscale for Tesseract.
+ */
+function preprocessCanvasForOcr(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    // Perceived luminance
+    let g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    // Gentle S-curve contrast boost: whiten yellowed paper, darken faded ink
+    if (g > 205) g = 255;
+    else if (g < 95) g = Math.max(0, g * 0.7);
+    else g = ((g - 95) / 110) * 255;
+    d[i] = d[i + 1] = d[i + 2] = g;
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 function reconstructNativeText(items: any[]): string {
   const lines: string[] = [];
@@ -86,8 +143,7 @@ export async function extractPdfInBrowser(
         try {
           const tc = await page.getTextContent();
           text = reconstructNativeText(tc.items as any[]);
-          const readable = (text.match(AR_OR_LATIN) || []).length;
-          if (readable < 50 || text.includes("\ufffd")) {
+          if (isGarbledNativeText(text, opts.lang)) {
             needsOcr = true;
           }
         } catch {
@@ -102,7 +158,7 @@ export async function extractPdfInBrowser(
           worker = await createWorker(opts.lang);
         }
         const vp1 = page.getViewport({ scale: 1 });
-        const scale = Math.min(2.0, 1700 / Math.max(vp1.width, vp1.height, 1));
+        const scale = Math.min(2.6, 2200 / Math.max(vp1.width, vp1.height, 1));
         const vp = page.getViewport({ scale });
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.floor(vp.width));
@@ -112,6 +168,8 @@ export async function extractPdfInBrowser(
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+
+        preprocessCanvasForOcr(canvas);
 
         const { data } = await worker.recognize(canvas);
         text = (data?.text || "").trim();

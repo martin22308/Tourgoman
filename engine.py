@@ -223,17 +223,20 @@ def vision_model() -> str:
     explicit = (os.getenv("OCR_MODEL") or "").strip()
     if explicit:
         return explicit
-    base = (os.getenv("LLM_BASE") or "").strip().lower()
+    base = (os.getenv("OCR_BASE") or os.getenv("LLM_BASE") or "").strip().lower()
+    if "generativelanguage.googleapis.com" in base:
+        return "gemini-2.5-flash"
     if "groq.com" in base:
         return "qwen/qwen3.8-27b"
     return (os.getenv("LLM_MODEL") or "gpt-4o-mini").strip()
 
 
 def vision_ocr_bytes(jpeg_bytes: bytes, structured: bool = False) -> str:
-    if not REMOTE:
-        raise Problem("اضبط LLM_KEY لاستخدام التعرّف الضوئي السحابي (Vision OCR).")
+    ocr_key = (os.getenv("OCR_KEY") or REMOTE or "").strip()
+    if not ocr_key:
+        raise Problem("اضبط LLM_KEY أو OCR_KEY لاستخدام التعرّف الضوئي السحابي (Vision OCR).")
     b64 = base64.b64encode(jpeg_bytes).decode("ascii")
-    base = os.getenv("LLM_BASE", "https://api.openai.com/v1").strip().rstrip("/")
+    base = (os.getenv("OCR_BASE") or os.getenv("LLM_BASE") or "https://api.openai.com/v1").strip().rstrip("/")
     model = vision_model()
     prompt = (
         "انسخ كل النصوص الموجودة في هذه الصورة بدقة تامة كما هي دون أي اختصار أو تلخيص أو ترجمة أو تعليق.\n"
@@ -249,7 +252,7 @@ def vision_ocr_bytes(jpeg_bytes: bytes, structured: bool = False) -> str:
         try:
             res = httpx.post(
                 base + "/chat/completions",
-                headers={"Authorization": "Bearer " + REMOTE.strip()},
+                headers={"Authorization": "Bearer " + ocr_key},
                 json={
                     "model": model,
                     "temperature": 0.05,

@@ -363,12 +363,24 @@ def extract(data, ext):
                 pass
             gc.collect()
     elif ext in ("docx", "txt"):
-        t = (
-            data.decode("utf8")
-            if ext == "txt"
-            else "\n".join(p.text for p in Document(io.BytesIO(data)).paragraphs)
-        )
-        yield t, None, 1
+        if ext == "txt":
+            paras = [p.strip() for p in data.decode("utf8").splitlines() if p.strip()]
+        else:
+            paras = [p.text.strip() for p in Document(io.BytesIO(data)).paragraphs if p.text.strip()]
+        pages = []
+        buf, size = [], 0
+        for p in paras:
+            if buf and size + len(p) > 3000:
+                pages.append("\n".join(buf))
+                buf, size = [], 0
+            buf.append(p)
+            size += len(p) + 1
+        if buf:
+            pages.append("\n".join(buf))
+        if not pages:
+            pages = [""]
+        for pg in pages:
+            yield pg, None, len(pages)
     else:
         with Image.open(io.BytesIO(data)) as im:
             yield (*ocr(im), 1)

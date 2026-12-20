@@ -232,7 +232,7 @@ class Query(Input):
 
 
 class Edit(Input):
-    text: str = Field(min_length=1, max_length=100000)
+    text: str = Field(min_length=1, max_length=1_500_000)
 
 
 def own(table, id, u):
@@ -290,7 +290,7 @@ def ingest(b, j, u):
         accepted = int(
             conf is None
             and bool(re.search(AR, t))
-            and not re.search(r"\b(?:يف|نم|ىلع|ىلإ)\b", t)
+            and len(re.findall(r"\b(?:يف|نم|ىلع|ىلإ)\b", t)) < 3
         )
         run(
             "insert into pages values(?,?,?,?,?,?,?)",

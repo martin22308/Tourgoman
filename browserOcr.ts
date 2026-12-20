@@ -54,6 +54,46 @@ function isGarbledNativeText(text: string, lang: OcrLang): boolean {
   return false;
 }
 
+const REAL_WORD = /[\u0621-\u064A]{2,}|[A-Za-zÀ-ÿ]{2,}/g;
+const ANY_LETTER = /[\u0621-\u064AA-Za-zÀ-ÿ]/g;
+
+/**
+ * Strip Tesseract artifacts from decorative borders, drawings, and watermarks
+ * (e.g. "191100115", "06011 .11511211119", "ال ١١١ اب", orphan diacritics).
+ */
+function cleanOcrText(raw: string): string {
+  const out: string[] = [];
+  for (let line of raw.split(/\r?\n/)) {
+    // Remove orphan combining diacritics not attached to an Arabic letter
+    line = line.replace(/(^|[^\u0621-\u064A])[\u064B-\u065F\u0670]+/g, "$1");
+    // Remove common watermark / barcode digit noise (6+ digits/dots/slashes)
+    line = line.replace(/\[?\b[\d٠-٩]{5,}[\d٠-٩./\-\s]*\]?/g, " ");
+    line = line.replace(/christianlib\.com/gi, " ");
+    line = line.replace(/[|_~^`©®]+/g, " ");
+    line = line.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+
+    const nonSpace = line.replace(/\s+/g, "").length;
+    const letters = (line.match(ANY_LETTER) || []).length;
+    const realWords = line.match(REAL_WORD) || [];
+
+    // Drop lines with almost no real letters (borders, dots, random numbers)
+    if (letters < 4 || realWords.length === 0) continue;
+    // Drop lines dominated by punctuation/digits/symbols
+    if (nonSpace > 6 && letters / nonSpace < 0.45) continue;
+
+    // Drop lines made mostly of isolated 1-char fragments like "م ا لم 0" or "ا ٠ ب"
+    const tokens = line.split(/\s+/);
+    const singleCharTokens = tokens.filter((t) => t.replace(/[\u064B-\u065F]/g, "").length <= 1).length;
+    if (tokens.length >= 3 && singleCharTokens / tokens.length > 0.55 && realWords.length < 3) {
+      continue;
+    }
+
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
+
 /**
  * Convert rendered PDF page canvas to crisp high-contrast grayscale for Tesseract.
  */
@@ -172,7 +212,7 @@ export async function extractPdfInBrowser(
         preprocessCanvasForOcr(canvas);
 
         const { data } = await worker.recognize(canvas);
-        text = (data?.text || "").trim();
+        text = cleanOcrText(data?.text || "");
         ocrDone += 1;
 
         // Release canvas memory immediately for large books
